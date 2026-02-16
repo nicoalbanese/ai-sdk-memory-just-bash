@@ -1,4 +1,5 @@
 import { ToolLoopAgent, tool } from "ai";
+import { findUnapprovedCommand } from "./bash-command-guard";
 import { Bash, ReadWriteFs } from "just-bash";
 import {
   access,
@@ -77,7 +78,9 @@ const fs = new ReadWriteFs({ root: process.cwd() });
 const bash = new Bash({ fs, cwd: "/" });
 
 const memoryTool = tool({
-  description: `Run bash commands to manage memory files.
+  description: `Run bash commands only for memory-related tasks.
+
+This tool is restricted to memory workflows. Do not use it for general project work, code changes, dependency management, or system administration.
 
 Inside the tool, use paths under /.memory:
 - /.memory/core.md for key facts that should be reused later
@@ -85,13 +88,16 @@ Inside the tool, use paths under /.memory:
 - /.memory/conversations.jsonl for full turn history
 
 Rules:
+- Only perform memory-related reads/writes and conversation recall operations
+- Keep operations focused on /.memory files whenever possible
+- If a request is not memory-related, do not run commands for it
 - Store durable memories in /.memory
 - Keep /.memory/core.md short and focused
 - Prefer append-friendly notes in /.memory/notes.md for details
 - Store full conversation turns in /.memory/conversations.jsonl
 - If the user asks about prior conversations, past decisions, or whether something was discussed before, search /.memory/conversations.jsonl for relevant keywords first
 - Use >> to append, > to overwrite, and perl -pi -e for in-place replacements when editing files
-- Use grep, cat, ls, mkdir, and echo to read and write memory
+- Use grep, sed, cat, ls, mkdir, echo, and perl to read and write memory
 
 Examples:
 - cat /.memory/core.md
@@ -107,6 +113,15 @@ Examples:
     command: z.string().describe("The bash command to execute."),
   }),
   execute: async ({ command }) => {
+    const unapprovedCommand = findUnapprovedCommand(command);
+    if (unapprovedCommand) {
+      return {
+        stdout: "",
+        stderr: `Blocked unapproved command: ${unapprovedCommand}\n`,
+        exitCode: 1,
+      };
+    }
+
     const result = await bash.exec(command);
     return {
       stdout: result.stdout,
@@ -139,19 +154,22 @@ await appendConversation({
   timestamp: new Date().toISOString(),
 });
 
-const result = await memoryAgent.generate({ prompt });
-
-for (const toolCall of result.steps.flatMap((s) => s.toolCalls)) {
-  if (toolCall.dynamic) continue;
-  if (toolCall.toolName !== "memory") continue;
-  if (toolCall.input.command) {
-    console.log(
-      `${TOOL_COLOR}[memory: ${toolCall.input.command}]${RESET_COLOR}`,
-    );
-  } else {
-    console.log(`${TOOL_COLOR}[memory]${RESET_COLOR}`);
-  }
-}
+const result = await memoryAgent.generate({
+  prompt,
+  onStepFinish: ({ toolCalls }) => {
+    for (const toolCall of toolCalls) {
+      if (toolCall.dynamic) continue;
+      if (toolCall.toolName !== "memory") continue;
+      if (toolCall.input.command) {
+        console.log(
+          `${TOOL_COLOR}[memory: ${toolCall.input.command}]${RESET_COLOR}`,
+        );
+      } else {
+        console.log(`${TOOL_COLOR}[memory]${RESET_COLOR}`);
+      }
+    }
+  },
+});
 
 await appendConversation({
   role: "assistant",
