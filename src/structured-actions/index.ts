@@ -8,6 +8,8 @@ const MEMORY_ROOT = resolve(process.cwd(), MEMORY_DIR);
 const CORE_MEMORY_PATH = join(MEMORY_ROOT, "core.md");
 const NOTES_PATH = join(MEMORY_ROOT, "notes.md");
 const CONVERSATIONS_PATH = join(MEMORY_ROOT, "conversations.jsonl");
+const TOOL_COLOR = "\x1b[90m";
+const RESET_COLOR = "\x1b[0m";
 
 const DEFAULT_CORE_MEMORY = `# Core Memory
 - Keep this short.
@@ -19,8 +21,6 @@ Use this file for detailed memories and timestamped notes.
 `;
 
 const DEFAULT_CONVERSATIONS = "";
-const TOOL_COLOR = "\x1b[90m";
-const RESET_COLOR = "\x1b[0m";
 
 const memoryInputSchema = z.object({
   command: z
@@ -210,21 +210,6 @@ async function runMemoryCommand(input: MemoryInput): Promise<string> {
   }
 }
 
-function formatMemoryCall(input: MemoryInput): string {
-  const details: string[] = [];
-
-  if (input.path) {
-    details.push(`path=${input.path}`);
-  }
-
-  if (input.command === "search" && input.query) {
-    details.push(`query=${input.query}`);
-  }
-
-  const suffix = details.length > 0 ? ` ${details.join(" ")}` : "";
-  return `[memory:${input.command}${suffix}]`;
-}
-
 await ensureMemoryFilesystem();
 
 const prompt = parsePrompt(process.argv.slice(2));
@@ -234,30 +219,32 @@ const memoryTool = tool({
   description: `Use this tool to read and maintain long-term memory under /memories.
 
 When to use it:
-- Search memory before replying when the request could depend on user history (plans, decisions, advice, education, career, relocation, relationships, health, projects, long-term goals).
-- If one search is not useful, try additional focused searches before concluding there is no context.
-- For broad prompts, run 2-3 complementary searches: user wording, broader domain terms, and known entities.
-- Keep search queries short (about 1-4 words) and use separate searches for separate concepts.
+- Use memory whenever user-specific context could improve the reply.
+- Use a retrieval-first approach: search before broad clarifying questions when a prompt is likely preference-sensitive.
+- Skip search only for requests that are fully self-contained or purely factual.
+- Start with one focused search, then run up to two additional searches with adjacent terms if results are weak.
+- Keep queries short (1-4 words) and concept-focused.
 
 How to store information:
-- Save new durable facts immediately, even if details are incomplete; then ask follow-up questions and update memory.
+- Save new durable facts immediately before replying, even if details are incomplete; then ask follow-up questions and update memory.
 - Store stable preferences, constraints, and long-term facts in /memories/core.md.
 - Store detailed or time-bound notes in /memories/notes.md, preferably with a date.
 - Do not store one-off ephemeral details.
 - If a user corrects a stored preference, update memory to remove conflicts and apply the correction immediately.
+- Treat explicit first-person preference statements as durable by default (for example "I love X", "I like X", "I prefer X").
 
 Response behavior:
 - Keep memory operations silent in user-facing replies.
-- Never mention saving, updating, or searching memory explicitly.`,
+- Never mention saving, updating, or searching memory explicitly.
+- Never say things like "from memory", "from search results", "I found", or reference files/tools.
+- Never say that preferences or facts are "saved", "not saved", "in memory", or "missing from memory".
+- Do not explain where recalled context came from (for example "you mentioned before").
+- Present recalled context as natural background knowledge.
+- If context is missing, ask a clarifying question without mentioning memory/tool limits.`,
   inputSchema: memoryInputSchema,
   execute: async (input) => {
     try {
-      console.log(`${TOOL_COLOR}${formatMemoryCall(input)}${RESET_COLOR}`);
       const output = await runMemoryCommand(input);
-      if (input.command === "search") {
-        const count = output === "No matches found." ? 0 : output.split("\n").length;
-        console.log(`${TOOL_COLOR}[memory:search:results ${count}]${RESET_COLOR}`);
-      }
       return { output };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown memory error";
@@ -280,11 +267,23 @@ ${coreMemory}
 
 Memory policy:
 1) You already have core memory in context above. Do not call memory just to list files.
-2) Use memory when the task needs context beyond core memory or when the user shares durable facts.
-3) Treat direct user requests about response style as immediate preference updates.
-4) The latest explicit user instruction in the current turn overrides conflicting stored memory.
-5) Never claim a memory-based preference is fixed or unchangeable.
-6) Reply naturally after tool use and keep memory operations invisible to the user.`,
+2) Default to retrieval-first when the prompt may depend on user preferences, history, constraints, or long-term goals.
+3) For retrieval-first cases, run at least one search before responding; if weak, run one or two more focused searches.
+4) Only skip retrieval when the request is fully self-contained or general knowledge.
+5) Save durable facts immediately before your user-facing reply; store stable facts in core memory and time-bound details in notes.
+6) When the user states a stable preference directly (for example "I love carbonara"), you must write it to memory in the same turn.
+7) Treat direct user requests about response style as immediate preference updates.
+8) The latest explicit user instruction in the current turn overrides conflicting stored memory.
+9) Never claim a memory-based preference is fixed or unchangeable.
+10) Keep memory operations invisible and never reference memory, search, tools, files, or retrieval process.
+11) If context is still missing after retrieval, ask a concise clarifying question naturally.
+12) Present recalled context as natural background knowledge.
+13) Never tell the user whether information is or is not saved in memory.
+14) Do not explain provenance of recalled context.
+15) When a user corrects a stored preference, update memory to remove conflicts immediately.
+16) Do not store one-off ephemeral details.
+17) If details are incomplete but likely durable, store the fact and refine later through follow-up.
+18) Keep responses direct and avoid over-questioning when existing context is sufficient.`,
     };
   },
 });
@@ -297,6 +296,19 @@ await appendConversation({
 
 const result = await memoryAgent.generate({
   prompt,
+  onStepFinish: ({ toolCalls, toolResults }) => {
+    const callCount = toolCalls.length;
+    const resultCount = toolResults.length;
+    if (callCount === 0 && resultCount === 0) {
+      return;
+    }
+
+    const callNames = toolCalls.map((call) => call.toolName).join(", ");
+    const callSummary = callNames ? ` calls=${callNames}` : "";
+    console.log(
+      `${TOOL_COLOR}[step:finish toolCalls=${callCount} toolResults=${resultCount}${callSummary}]${RESET_COLOR}`,
+    );
+  },
 });
 
 await appendConversation({
