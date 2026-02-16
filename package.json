@@ -18,6 +18,6 @@
   },
   "scripts": {
     "bash": "bun run src/bash/index.ts",
-    "structured-actions": "bun run src/structured-actions/index.ts"
+    "actions": "bun run src/structured-actions/index.ts"
   }
 }

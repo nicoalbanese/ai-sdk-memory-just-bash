@@ -1,6 +1,6 @@
 ---
 title: Build a Custom Memory Tool
-description: Build a bash-backed memory tool with filesystem persistence, AST-based command validation, and system prompt injection.
+description: Build a custom memory tool with filesystem persistence and system prompt injection, using either structured actions or a bash-backed interface.
 ---
 
 # Build a Custom Memory Tool
@@ -52,7 +52,7 @@ Not all memories are equal. They differ in how you store them, how often the mod
 
 ## What We Will Build
 
-This recipe is a simplified demonstration of these concepts. For the bash layer, you use [just-bash](https://github.com/vercel-labs/just-bash), a JavaScript-based bash interpreter with pluggable filesystem support and a built-in AST parser. It gives you a bash interface without spawning a real shell process, and the AST parser enables command validation for safety. For the filesystem, you use its `ReadWriteFs` adapter, which reads and writes directly to a real directory on disk.
+This recipe is a simplified demonstration of these concepts. You build one memory tool over a shared `.memory` store, then wire it into an agent with `prepareCall` so core memory is injected before each model call. You can implement the tool with structured actions or with a bash-backed interface.
 
 The memory layout is a `.memory` directory with three files, each mapping to one of the memory types above:
 
@@ -68,28 +68,99 @@ The memory layout is a `.memory` directory with three files, each mapping to one
 To follow this guide, you need the following:
 
 1. **AI SDK v6** with `ToolLoopAgent` and `tool`
-2. **[just-bash](https://github.com/nichochar/just-bash)**: A JavaScript-based bash interpreter with pluggable filesystem support and a built-in AST parser (used for both execution and command validation)
-3. **Zod v4** for tool input schemas
+2. **Zod v4** for tool input schemas
+3. **Optional for Route B (bash-backed)**: **[just-bash](https://github.com/nichochar/just-bash)** for command execution and AST parsing
 
-Install the dependencies:
+Install dependencies for both routes:
 
 ```bash
 bun add ai @ai-sdk/anthropic just-bash zod
 ```
 
+If you only use Route A (structured actions), you can skip `just-bash`.
+
 ## Implementation Requirements
 
-Before building the agent, you need three pieces of infrastructure. These are implementation-specific (full code is in the [Appendix](#appendix-implementation-details) below), but the concepts are universal:
+Before building the agent, you need shared infrastructure plus one route-specific piece:
 
 1. **Bootstrap the filesystem.** On startup, ensure the memory directory and its files exist with reasonable defaults. This is a one-time setup step: create the directory if missing, seed each file with starter content if it does not already exist, and add the memory directory to `.gitignore` to keep it local and private.
 
 2. **Helper functions for core memory and conversation logging.** You need a way to read core memory (so you can inject it into the system prompt) and a way to append conversation entries. Conversations are stored as JSONL (one JSON object per line), which makes them straightforward to `grep` for keywords and pipe through `jq` for formatting.
 
-3. **Command validation (for the bash-backed approach).** If you give the model a bash tool, you must validate commands before execution. Users can craft prompts that trick the model into running harmful commands, so you need to guard against this. The recommended approach is AST-based validation: parse the command into a syntax tree, walk every node (including pipelines, subshells, loops, and conditionals), and reject anything not in your allowlist. This is more robust than string matching or regex. See the [Appendix](#appendix-command-guard) for a full implementation using the `just-bash` AST parser.
+3. **Route-specific execution safety.**
+   - **Route A (structured actions):** keep the action set small and explicit (`view`, `create`, `update`, `search`) and only operate on known `.memory` paths.
+   - **Route B (bash-backed):** validate commands before execution. Users can craft prompts that try to run harmful commands, so use AST-based validation and an allowlist. See the [Appendix](#appendix-command-guard) for a full implementation with `just-bash`.
 
 ## Step 1: Define the Memory Tool
 
-Create a single tool that gives the model bash access scoped to memory operations. The tool description matters because it teaches the model which files exist, what commands to use, and provides concrete examples:
+Choose your tool interface first. Both routes use the same `.memory` files, the same `prepareCall` injection pattern, and the same conversation logging. The only difference is how the model issues memory operations.
+
+### Route A: Structured Actions Tool
+
+Use this when you want predictable, explicit operations (`view`, `create`, `update`, `search`) and minimal command-safety surface.
+
+Define a schema and route every request through your own `runMemoryCommand` handler:
+
+```ts
+import { tool } from "ai";
+import { z } from "zod";
+
+const memoryInputSchema = z.object({
+  command: z
+    .enum(["view", "create", "update", "search"])
+    .describe(
+      "Memory action: view to read, create to write new content, update to change existing content, search to find relevant lines.",
+    ),
+  path: z
+    .string()
+    .optional()
+    .describe(
+      "Memory path under /memories, such as /memories/core.md or /memories/notes.md. Required for view, create, and update.",
+    ),
+  content: z
+    .string()
+    .optional()
+    .describe("Text to write for create or update commands."),
+  mode: z
+    .enum(["append", "overwrite"])
+    .optional()
+    .describe(
+      "Write mode for update: append adds to existing content, overwrite replaces it. Defaults to overwrite.",
+    ),
+  query: z
+    .string()
+    .optional()
+    .describe(
+      "Search keywords for the search command. Prefer short focused terms.",
+    ),
+});
+
+const memoryTool = tool({
+  description: `Use this tool to read and maintain long-term memory under /memories.
+
+Rules:
+- If the user prompt might depend on preferences, history, constraints, or goals, search first, then reply.
+- If the prompt is fully self-contained or general knowledge, reply directly.
+- Keep searches short and focused (1-4 words).
+- Store durable user facts in /memories/core.md and detailed notes in /memories/notes.md.
+- Keep memory operations invisible in user-facing replies.`,
+  inputSchema: memoryInputSchema,
+  execute: async (input) => {
+    try {
+      const output = await runMemoryCommand(input);
+      return { output };
+    } catch (error) {
+      return { output: `Memory action failed: ${error.message}` };
+    }
+  },
+});
+```
+
+This keeps memory operations predictable because the model can only call predefined actions.
+
+### Route B: Bash-Backed Tool
+
+Use this when you want maximum flexibility in reads, writes, and ad-hoc search.
 
 ```ts
 import { tool } from "ai";
@@ -154,6 +225,8 @@ Examples:
 
 The safety pipeline has two layers: the AST-based command guard rejects unapproved commands before they reach the interpreter, and `just-bash` itself is a JavaScript-based bash implementation (it does not spawn a real shell process). While the bash interpreter runs in JavaScript, the filesystem is real and commands read and write actual files on disk. This is why the command guard is critical.
 
+The rest of this recipe (agent wiring, `prepareCall`, and run loop) works for either route.
+
 ## Step 2: Create the Agent
 
 Wire everything together with `ToolLoopAgent`. The `prepareCall` hook reads core memory fresh before every LLM call and injects it into the system prompt:
@@ -167,6 +240,7 @@ const memoryAgent = new ToolLoopAgent({
   model: "anthropic/claude-haiku-4.5",
   tools: { memory: memoryTool },
   prepareCall: async (settings) => {
+    // user-defined function fetches the contents of /.memory/core.md on every turn
     const coreMemory = await readCoreMemory();
     return {
       ...settings,
@@ -188,8 +262,6 @@ Because `prepareCall` runs before each generate call in the tool loop, the syste
 Bootstrap the filesystem, record conversations, and run the agent:
 
 ```ts
-await ensureMemoryFilesystem();
-
 const prompt = "Remember that my favorite editor is Neovim";
 
 // Record the user message
@@ -234,7 +306,7 @@ A typical interaction looks like this:
 
 The code below is the reference implementation for the infrastructure described in [Implementation Requirements](#implementation-requirements). It uses Node.js filesystem APIs and a Bun entrypoint, but you can port the patterns to any runtime.
 
-### Appendix: Filesystem Bootstrap {#appendix-filesystem-bootstrap}
+### Appendix: Filesystem Bootstrap
 
 Define the memory directory structure and bootstrap it on startup. Each file gets reasonable defaults if it does not already exist:
 
@@ -303,7 +375,7 @@ async function appendConversation(entry: {
 }
 ```
 
-### Appendix: Command Guard {#appendix-command-guard}
+### Appendix: Command Guard
 
 The AST-based command guard walks every node in the parsed command (including pipelines, subshells, loops, and conditionals) and rejects anything not in the allowlist. This is more robust than string matching or regex. If a command name is dynamically constructed (e.g., via variable expansion), `extractLiteralWord` returns `null` and the guard skips the allowlist check for that command. Since `just-bash` is a JavaScript-based interpreter (not a real shell), dynamically constructed commands that bypass the allowlist check fail to resolve to real binaries. This is an acceptable tradeoff.
 
@@ -396,9 +468,7 @@ function collectCommandNames(script: ScriptNode): string[] {
   return [...names].sort();
 }
 
-export function findUnapprovedCommand(
-  commandLine: string,
-): string | null {
+export function findUnapprovedCommand(commandLine: string): string | null {
   let script: ScriptNode;
   try {
     script = parse(commandLine);
@@ -406,8 +476,6 @@ export function findUnapprovedCommand(
     return null;
   }
   const commandNames = collectCommandNames(script);
-  return (
-    commandNames.find((name) => !approvedCommands.has(name)) ?? null
-  );
+  return commandNames.find((name) => !approvedCommands.has(name)) ?? null;
 }
 ```

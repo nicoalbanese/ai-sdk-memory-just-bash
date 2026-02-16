@@ -31,10 +31,7 @@ const MEMORY_FILES = ["core.md", "notes.md", "conversations.jsonl"];
 
 const memoryInputSchema = z.object({
   command: z
-    .enum(["view", "create", "update", "search"])
-    .describe(
-      "Memory action: view to read, create to write new content, update to change existing content, search to find relevant lines.",
-    ),
+    .enum(["view", "create", "update", "search"]),
   path: z
     .string()
     .optional()
