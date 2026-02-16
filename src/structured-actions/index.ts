@@ -112,61 +112,80 @@ async function listFiles(path: string): Promise<string[]> {
   return nested.flat();
 }
 
+async function viewMemoryPath(path: string): Promise<string> {
+  const targetPath = resolveMemoryPath(path);
+  const stats = await lstat(targetPath);
+
+  if (!stats.isDirectory()) {
+    return await readFile(targetPath, "utf8");
+  }
+
+  const entries = await readdir(targetPath, { withFileTypes: true });
+  const normalizedPath = path.endsWith("/") ? path.slice(0, -1) : path;
+  const lines = entries
+    .filter((entry) => !entry.name.startsWith("."))
+    .map((entry) => `${normalizedPath}/${entry.name}${entry.isDirectory() ? "/" : ""}`);
+
+  return lines.length > 0 ? lines.join("\n") : "Directory is empty.";
+}
+
+async function writeMemoryPath(
+  path: string,
+  content: string,
+  mode: "append" | "overwrite",
+  action: "create" | "update",
+): Promise<string> {
+  const targetPath = resolveMemoryPath(path);
+  await mkdir(dirname(targetPath), { recursive: true });
+
+  if (mode === "append") {
+    await appendFile(targetPath, content, "utf8");
+  } else {
+    await writeFile(targetPath, content, "utf8");
+  }
+
+  return `${action === "create" ? "Created" : "Updated"} ${path}`;
+}
+
+async function searchMemoryPath(query: string, path?: string): Promise<string> {
+  const normalizedQuery = query.toLowerCase();
+  const targetPath = path ? resolveMemoryPath(path) : MEMORY_ROOT;
+  const files = await listFiles(targetPath);
+  const matches: string[] = [];
+
+  for (const filePath of files) {
+    const content = await readFile(filePath, "utf8");
+    const lines = content.split("\n");
+    for (const [index, line] of lines.entries()) {
+      if (line.toLowerCase().includes(normalizedQuery)) {
+        matches.push(`${relative(MEMORY_ROOT, filePath)}:${index + 1}:${line}`);
+      }
+    }
+  }
+
+  return matches.length > 0 ? matches.join("\n") : "No matches found.";
+}
+
 async function runMemoryCommand(input: MemoryInput): Promise<string> {
   switch (input.command) {
-    case "view": {
-      const path = requireString(input.path, "path");
-      const targetPath = resolveMemoryPath(path);
-      const stats = await lstat(targetPath);
-
-      if (stats.isDirectory()) {
-        const entries = await readdir(targetPath, { withFileTypes: true });
-        const lines = entries
-          .filter((entry) => !entry.name.startsWith("."))
-          .map((entry) => `${path.replace(/\/$/, "")}/${entry.name}${entry.isDirectory() ? "/" : ""}`);
-        return lines.length > 0 ? lines.join("\n") : "Directory is empty.";
-      }
-
-      return await readFile(targetPath, "utf8");
-    }
-    case "create": {
-      const path = requireString(input.path, "path");
-      const content = requireString(input.content, "content");
-      const targetPath = resolveMemoryPath(path);
-      await mkdir(dirname(targetPath), { recursive: true });
-      await writeFile(targetPath, content, "utf8");
-      return `Created ${path}`;
-    }
-    case "update": {
-      const path = requireString(input.path, "path");
-      const content = requireString(input.content, "content");
-      const targetPath = resolveMemoryPath(path);
-      await mkdir(dirname(targetPath), { recursive: true });
-      if (input.mode === "append") {
-        await appendFile(targetPath, content, "utf8");
-      } else {
-        await writeFile(targetPath, content, "utf8");
-      }
-      return `Updated ${path}`;
-    }
-    case "search": {
-      const query = requireString(input.query, "query").toLowerCase();
-      const targetPath = input.path ? resolveMemoryPath(input.path) : MEMORY_ROOT;
-      const files = await listFiles(targetPath);
-      const matches: string[] = [];
-
-      for (const filePath of files) {
-        const content = await readFile(filePath, "utf8");
-        const lines = content.split("\n");
-        for (const [index, line] of lines.entries()) {
-          if (line.toLowerCase().includes(query)) {
-            matches.push(`${relative(MEMORY_ROOT, filePath)}:${index + 1}:${line}`);
-          }
-        }
-      }
-
-      return matches.length > 0 ? matches.join("\n") : "No matches found.";
-    }
+    case "view":
+      return await viewMemoryPath(requireString(input.path, "path"));
+    case "create":
+      return await writeMemoryPath(
+        requireString(input.path, "path"),
+        requireString(input.content, "content"),
+        "overwrite",
+        "create",
+      );
+    case "update":
+      return await writeMemoryPath(
+        requireString(input.path, "path"),
+        requireString(input.content, "content"),
+        input.mode ?? "overwrite",
+        "update",
+      );
+    case "search":
+      return await searchMemoryPath(requireString(input.query, "query"), input.path);
   }
 }
 
@@ -176,18 +195,8 @@ const prompt = parsePrompt(process.argv.slice(2));
 const today = new Date().toISOString().slice(0, 10);
 
 const memoryTool = tool({
-  description: `Structured memory operations.
-
-Supported commands:
-- view
-- create
-- update
-- search
-
-Input shape:
-{ "command": "view" | "create" | "update" | "search", ... }
-
-Use memory paths like /memories/core.md and /memories/notes.md.`,
+  description:
+    "Use this tool whenever the reply depends on remembered context or when the user shares information worth remembering. If details are incomplete, store the known fact first, ask follow-up questions, then update memory when new details arrive.",
   inputSchema: memoryInputSchema,
   execute: async (input) => {
     try {
@@ -211,8 +220,17 @@ const memoryAgent = new ToolLoopAgent({
 Core memory:
 ${coreMemory}
 
-Always call memory with {"command":"view","path":"/memories"} before other work.
-Use only structured memory commands for reads and writes.`,
+Memory policy:
+1) You already have core memory in context above. Do not call memory just to list files.
+2) Read memory files only when the task needs extra context beyond core memory.
+3) Before replying, decide if the user message contains memory-worthy information.
+4) If the user provides a new durable fact, write it to memory immediately before asking follow-up questions.
+5) If details are missing, ask concise follow-up questions after saving the initial fact.
+6) When the user answers follow-ups, update memory again to refine or expand the stored fact.
+7) Store stable preferences, constraints, and long-term facts in /memories/core.md.
+8) Store detailed or time-bound notes in /memories/notes.md with a date.
+9) Do not store one-off ephemeral details.
+10) Use only structured memory commands for all memory reads and writes.`,
     };
   },
 });
