@@ -1,8 +1,6 @@
 import {
   ToolLoopAgent,
   tool,
-  stepCountIs,
-  gateway,
   type ModelMessage,
 } from "ai";
 import { Bash, InMemoryFs } from "just-bash";
