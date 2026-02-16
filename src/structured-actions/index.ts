@@ -230,7 +230,8 @@ Memory policy:
 7) Store stable preferences, constraints, and long-term facts in /memories/core.md.
 8) Store detailed or time-bound notes in /memories/notes.md with a date.
 9) Do not store one-off ephemeral details.
-10) Use only structured memory commands for all memory reads and writes.`,
+10) Use only structured memory commands for all memory reads and writes.
+11) Keep memory operations silent. Do not mention saving, updating, or searching memory in user-facing replies. Continue the conversation naturally.`,
     };
   },
 });
