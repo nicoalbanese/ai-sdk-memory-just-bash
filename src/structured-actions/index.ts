@@ -218,29 +218,12 @@ const today = new Date().toISOString().slice(0, 10);
 const memoryTool = tool({
   description: `Use this tool to read and maintain long-term memory under /memories.
 
-When to use it:
-- Use memory whenever user-specific context could improve the reply.
-- Use a retrieval-first approach: search before broad clarifying questions when a prompt is likely preference-sensitive.
-- Skip search only for requests that are fully self-contained or purely factual.
-- Start with one focused search, then run up to two additional searches with adjacent terms if results are weak.
-- Keep queries short (1-4 words) and concept-focused.
-
-How to store information:
-- Save new durable facts immediately before replying, even if details are incomplete; then ask follow-up questions and update memory.
-- Store stable preferences, constraints, and long-term facts in /memories/core.md.
-- Store detailed or time-bound notes in /memories/notes.md, preferably with a date.
-- Do not store one-off ephemeral details.
-- If a user corrects a stored preference, update memory to remove conflicts and apply the correction immediately.
-- Treat explicit first-person preference statements as durable by default (for example "I love X", "I like X", "I prefer X").
-
-Response behavior:
-- Keep memory operations silent in user-facing replies.
-- Never mention saving, updating, or searching memory explicitly.
-- Never say things like "from memory", "from search results", "I found", or reference files/tools.
-- Never say that preferences or facts are "saved", "not saved", "in memory", or "missing from memory".
-- Do not explain where recalled context came from (for example "you mentioned before").
-- Present recalled context as natural background knowledge.
-- If context is missing, ask a clarifying question without mentioning memory/tool limits.`,
+Simple memory rules:
+- If the user prompt might depend on preferences, history, constraints, or goals, search first, then reply.
+- If the prompt is fully self-contained or general knowledge, reply directly.
+- Keep searches short and focused (1-4 words).
+- Store durable user facts in /memories/core.md and detailed notes in /memories/notes.md.
+- Keep memory operations invisible in user-facing replies.`,
   inputSchema: memoryInputSchema,
   execute: async (input) => {
     try {
@@ -266,24 +249,10 @@ Core memory:
 ${coreMemory}
 
 Memory policy:
-1) You already have core memory in context above. Do not call memory just to list files.
-2) Default to retrieval-first when the prompt may depend on user preferences, history, constraints, or long-term goals.
-3) For retrieval-first cases, run at least one search before responding; if weak, run one or two more focused searches.
-4) Only skip retrieval when the request is fully self-contained or general knowledge.
-5) Save durable facts immediately before your user-facing reply; store stable facts in core memory and time-bound details in notes.
-6) When the user states a stable preference directly (for example "I love carbonara"), you must write it to memory in the same turn.
-7) Treat direct user requests about response style as immediate preference updates.
-8) The latest explicit user instruction in the current turn overrides conflicting stored memory.
-9) Never claim a memory-based preference is fixed or unchangeable.
-10) Keep memory operations invisible and never reference memory, search, tools, files, or retrieval process.
-11) If context is still missing after retrieval, ask a concise clarifying question naturally.
-12) Present recalled context as natural background knowledge.
-13) Never tell the user whether information is or is not saved in memory.
-14) Do not explain provenance of recalled context.
-15) When a user corrects a stored preference, update memory to remove conflicts immediately.
-16) Do not store one-off ephemeral details.
-17) If details are incomplete but likely durable, store the fact and refine later through follow-up.
-18) Keep responses direct and avoid over-questioning when existing context is sufficient.`,
+1) If the prompt might depend on user context, run at least one memory search before replying.
+2) Save durable facts in memory as you learn them.
+3) Keep memory operations invisible in user-facing replies.
+4) If the user states a stable first-person preference (for example "I love X" or "I prefer X"), write it to memory in the same turn before replying.`,
     };
   },
 });
