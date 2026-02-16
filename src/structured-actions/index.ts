@@ -23,11 +23,25 @@ const TOOL_COLOR = "\x1b[90m";
 const RESET_COLOR = "\x1b[0m";
 
 const memoryInputSchema = z.object({
-  command: z.enum(["view", "create", "update", "search"]),
-  path: z.string().optional(),
-  content: z.string().optional(),
-  mode: z.enum(["append", "overwrite"]).optional(),
-  query: z.string().optional(),
+  command: z
+    .enum(["view", "create", "update", "search"])
+    .describe("Memory action: view to read, create to write new content, update to change existing content, search to find relevant lines."),
+  path: z
+    .string()
+    .optional()
+    .describe("Memory path under /memories, such as /memories/core.md or /memories/notes.md. Required for view, create, and update."),
+  content: z
+    .string()
+    .optional()
+    .describe("Text to write for create or update commands."),
+  mode: z
+    .enum(["append", "overwrite"])
+    .optional()
+    .describe("Write mode for update: append adds to existing content, overwrite replaces it. Defaults to overwrite."),
+  query: z
+    .string()
+    .optional()
+    .describe("Search keywords for the search command. Prefer short focused terms."),
 });
 
 type MemoryInput = z.infer<typeof memoryInputSchema>;
@@ -148,7 +162,8 @@ async function writeMemoryPath(
 }
 
 async function searchMemoryPath(query: string, path?: string): Promise<string> {
-  const normalizedQuery = query.toLowerCase();
+  const normalizedQuery = query.toLowerCase().trim();
+  const queryTerms = normalizedQuery.split(/\s+/).filter((term) => term.length > 0);
   const targetPath = path ? resolveMemoryPath(path) : MEMORY_ROOT;
   const files = await listFiles(targetPath);
   const matches: string[] = [];
@@ -157,7 +172,13 @@ async function searchMemoryPath(query: string, path?: string): Promise<string> {
     const content = await readFile(filePath, "utf8");
     const lines = content.split("\n");
     for (const [index, line] of lines.entries()) {
-      if (line.toLowerCase().includes(normalizedQuery)) {
+      const normalizedLine = line.toLowerCase();
+      const hasMatch =
+        queryTerms.length === 0
+          ? false
+          : queryTerms.some((term) => normalizedLine.includes(term));
+
+      if (hasMatch) {
         matches.push(`${relative(MEMORY_ROOT, filePath)}:${index + 1}:${line}`);
       }
     }
@@ -189,6 +210,21 @@ async function runMemoryCommand(input: MemoryInput): Promise<string> {
   }
 }
 
+function formatMemoryCall(input: MemoryInput): string {
+  const details: string[] = [];
+
+  if (input.path) {
+    details.push(`path=${input.path}`);
+  }
+
+  if (input.command === "search" && input.query) {
+    details.push(`query=${input.query}`);
+  }
+
+  const suffix = details.length > 0 ? ` ${details.join(" ")}` : "";
+  return `[memory:${input.command}${suffix}]`;
+}
+
 await ensureMemoryFilesystem();
 
 const prompt = parsePrompt(process.argv.slice(2));
@@ -200,7 +236,13 @@ const memoryTool = tool({
   inputSchema: memoryInputSchema,
   execute: async (input) => {
     try {
-      return { output: await runMemoryCommand(input) };
+      console.log(`${TOOL_COLOR}${formatMemoryCall(input)}${RESET_COLOR}`);
+      const output = await runMemoryCommand(input);
+      if (input.command === "search") {
+        const count = output === "No matches found." ? 0 : output.split("\n").length;
+        console.log(`${TOOL_COLOR}[memory:search:results ${count}]${RESET_COLOR}`);
+      }
+      return { output };
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown memory error";
       return { output: `Memory action failed: ${message}` };
@@ -222,23 +264,30 @@ ${coreMemory}
 
 Memory policy:
 1) You already have core memory in context above. Do not call memory just to list files.
-2) Read memory files only when the task needs extra context beyond core memory.
-3) Before replying, decide if the user message contains memory-worthy information.
-4) If the user provides a new durable fact, write it to memory immediately before asking follow-up questions.
-5) If details are missing, ask concise follow-up questions after saving the initial fact.
-6) When the user answers follow-ups, update memory again to refine or expand the stored fact.
-7) Store stable preferences, constraints, and long-term facts in /memories/core.md.
-8) Store detailed or time-bound notes in /memories/notes.md with a date.
-9) Do not store one-off ephemeral details.
-10) If the user explicitly changes a stored preference, treat it as a correction: update existing memory to remove conflicts instead of keeping both versions.
-11) Apply corrected preferences immediately in the same response.
-12) Never say a memory-based preference is fixed or unchangeable.
-13) Treat direct user requests about response style (for example language, tone, formatting) as immediate preference updates, not as questions that require confirmation.
-14) The latest explicit user instruction in the current turn overrides conflicting stored memory.
-15) Use only structured memory commands for all memory reads and writes.
-16) Keep memory operations silent. Do not mention saving, updating, or searching memory in user-facing replies.
-17) Never say phrases like "I saved that", "I stored that", "I've recorded this", or "I updated memory".
-18) After a memory write, reply naturally with the requested content or a brief acknowledgment that does not reference memory operations.`,
+2) Read memory files when the task needs extra context beyond core memory.
+3) If the user asks about plans, decisions, or advice that could depend on personal history, search memory first for relevant facts before replying.
+4) For prompts about education, career, relocation, relationships, health, projects, or long-term goals, assume relevant notes may exist and search memory before asking generic questions.
+5) For these prompts, run multiple memory searches with complementary queries (2-3 searches): one using the user's wording, one using broader domain terms, and one using known entities from memory when available.
+6) Keep each search query focused (about 1-4 words). Do not combine multiple unrelated concepts in a single query string.
+7) Prefer separate search calls for separate concepts.
+8) Prefer /memories/notes.md for historical details and timelines, then check other memory files only if needed.
+9) If one search returns no useful matches, try another relevant query before concluding memory has no context.
+10) Before replying, decide if the user message contains memory-worthy information.
+11) If the user provides a new durable fact, write it to memory immediately before asking follow-up questions.
+12) If details are missing, ask concise follow-up questions after saving the initial fact.
+13) When the user answers follow-ups, update memory again to refine or expand the stored fact.
+14) Store stable preferences, constraints, and long-term facts in /memories/core.md.
+15) Store detailed or time-bound notes in /memories/notes.md with a date.
+16) Do not store one-off ephemeral details.
+17) If the user explicitly changes a stored preference, treat it as a correction: update existing memory to remove conflicts instead of keeping both versions.
+18) Apply corrected preferences immediately in the same response.
+19) Never say a memory-based preference is fixed or unchangeable.
+20) Treat direct user requests about response style (for example language, tone, formatting) as immediate preference updates, not as questions that require confirmation.
+21) The latest explicit user instruction in the current turn overrides conflicting stored memory.
+22) Use only structured memory commands for all memory reads and writes.
+23) Keep memory operations silent. Do not mention saving, updating, or searching memory in user-facing replies.
+24) Never say phrases like "I saved that", "I stored that", "I've recorded this", or "I updated memory".
+25) After a memory write, reply naturally with the requested content or a brief acknowledgment that does not reference memory operations.`,
     };
   },
 });
@@ -251,18 +300,6 @@ await appendConversation({
 
 const result = await memoryAgent.generate({
   prompt,
-  onStepFinish: ({ toolCalls }) => {
-    for (const toolCall of toolCalls) {
-      if (toolCall.dynamic) continue;
-      if (toolCall.toolName !== "memory") continue;
-      if (toolCall.input.command) {
-        const path = "path" in toolCall.input ? ` ${toolCall.input.path ?? ""}` : "";
-        console.log(`${TOOL_COLOR}[memory:${toolCall.input.command}${path}]${RESET_COLOR}`);
-      } else {
-        console.log(`${TOOL_COLOR}[memory]${RESET_COLOR}`);
-      }
-    }
-  },
 });
 
 await appendConversation({
