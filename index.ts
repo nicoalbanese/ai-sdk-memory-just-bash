@@ -1,95 +1,98 @@
-import { ToolLoopAgent, tool, type ModelMessage } from "ai";
+import { ToolLoopAgent, tool } from "ai";
 import { Bash, ReadWriteFs } from "just-bash";
+import { access, appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { z } from "zod";
-import * as readline from "node:readline";
-import { appendFile, readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
-import {
-  ensureInstanceFilesystem,
-  getInstanceIdFromArgv,
-} from "./memory-fs";
 
-const instanceId = getInstanceIdFromArgv(process.argv[2]);
-const instanceFs = await ensureInstanceFilesystem(instanceId);
+const MEMORY_DIR = ".memory";
+const MEMORY_ROOT = resolve(process.cwd(), MEMORY_DIR);
+const CORE_MEMORY_PATH = join(MEMORY_ROOT, "core.md");
+const NOTES_PATH = join(MEMORY_ROOT, "notes.md");
+const CONVERSATIONS_PATH = join(MEMORY_ROOT, "conversations.jsonl");
+const WORKSPACE_DIR = join(MEMORY_ROOT, "workspace");
 
-const fs = new ReadWriteFs({ root: instanceFs.rootDir });
-const bash = new Bash({ fs, cwd: "/workspace" });
-const conversationsPath = join(instanceFs.rootDir, "memory", "conversations.jsonl");
-const today = new Date().toISOString().slice(0, 10);
-const displayRoot = `./${relative(process.cwd(), instanceFs.rootDir)}`;
-const assistantColor = "\x1b[32m";
-const toolColor = "\x1b[90m";
-const resetColor = "\x1b[0m";
+const DEFAULT_CORE_MEMORY = `# Core Memory
+- Keep this short.
+- Put stable user facts here.
+`;
 
-function formatToolCallPreview(input: unknown): string {
-  if (typeof input !== "object" || input === null) {
-    return "";
+const DEFAULT_NOTES = `# Notes
+Use this file for detailed memories and timestamped notes.
+`;
+
+const DEFAULT_CONVERSATIONS = "";
+
+async function ensureFile(path: string, content: string): Promise<void> {
+  try {
+    await access(path);
+  } catch {
+    await writeFile(path, content, "utf8");
   }
-
-  if (!("command" in input)) {
-    return "";
-  }
-
-  const command = input.command;
-  if (typeof command !== "string") {
-    return "";
-  }
-
-  const normalized = command.replace(/\s+/g, " ").trim();
-  if (!normalized) {
-    return "";
-  }
-
-  const limit = 48;
-  if (normalized.length <= limit) {
-    return normalized;
-  }
-
-  return `${normalized.slice(0, limit)}...`;
 }
 
-interface ConversationEntry {
-  role: "user" | "assistant";
-  content: string;
-  timestamp: string;
-}
-
-async function appendConversation(entry: ConversationEntry): Promise<void> {
-  await appendFile(conversationsPath, `${JSON.stringify(entry)}\n`, "utf8");
+async function ensureMemoryFilesystem(): Promise<void> {
+  await mkdir(MEMORY_ROOT, { recursive: true });
+  await mkdir(WORKSPACE_DIR, { recursive: true });
+  await ensureFile(CORE_MEMORY_PATH, DEFAULT_CORE_MEMORY);
+  await ensureFile(NOTES_PATH, DEFAULT_NOTES);
+  await ensureFile(CONVERSATIONS_PATH, DEFAULT_CONVERSATIONS);
 }
 
 async function readCoreMemory(): Promise<string> {
-  const corePath = join(instanceFs.rootDir, "memory", "core.md");
   try {
-    return await readFile(corePath, "utf8");
+    return await readFile(CORE_MEMORY_PATH, "utf8");
   } catch {
     return "";
   }
 }
 
+async function appendConversation(entry: {
+  role: "user" | "assistant";
+  content: string;
+  timestamp: string;
+}): Promise<void> {
+  await appendFile(CONVERSATIONS_PATH, `${JSON.stringify(entry)}\n`, "utf8");
+}
+
+function parsePrompt(argv: string[]): string {
+  const prompt = argv.join(" ").trim();
+  if (!prompt) {
+    throw new Error("Missing prompt. Usage: bun run index.ts <prompt>");
+  }
+  return prompt;
+}
+
+await ensureMemoryFilesystem();
+
+const prompt = parsePrompt(process.argv.slice(2));
+const today = new Date().toISOString().slice(0, 10);
+
+const fs = new ReadWriteFs({ root: process.cwd() });
+const bash = new Bash({ fs, cwd: "/" });
+
 const memoryTool = tool({
   description: `Run bash commands to manage memory files.
 
-Inside the tool, use virtual paths:
-- /memory/core.md for key facts that should be reused later
-- /memory/notes.md for detailed notes
-- /memory/conversations.jsonl for full turn history
-- /workspace for scratch files and experiments
+Inside the tool, use paths under /.memory:
+- /.memory/core.md for key facts that should be reused later
+- /.memory/notes.md for detailed notes
+- /.memory/conversations.jsonl for full turn history
+- /.memory/workspace for scratch files and experiments
 
 Rules:
-- Store durable memories in /memory
-- Keep /memory/core.md short and focused
-- Prefer append-friendly notes in /memory/notes.md for details
-- Store full conversation turns in /memory/conversations.jsonl
+- Store durable memories in /.memory
+- Keep /.memory/core.md short and focused
+- Prefer append-friendly notes in /.memory/notes.md for details
+- Store full conversation turns in /.memory/conversations.jsonl
 - Use grep, cat, ls, mkdir, and echo to read and write memory
 
 Examples:
-- cat /memory/core.md
-- echo "- User prefers concise answers" >> /memory/core.md
-- grep -n "project" /memory/notes.md
-- echo "2026-02-16: user started a Rust CLI" >> /memory/notes.md
-- grep -n "budget" /memory/conversations.jsonl
-- tail -n 40 /memory/conversations.jsonl | jq -c '.role + ": " + .content'`,
+- cat /.memory/core.md
+- echo "- User prefers concise answers" >> /.memory/core.md
+- grep -n "project" /.memory/notes.md
+- echo "2026-02-16: user started a Rust CLI" >> /.memory/notes.md
+- grep -n "budget" /.memory/conversations.jsonl
+- tail -n 40 /.memory/conversations.jsonl | jq -c '.role + ": " + .content'`,
   inputSchema: z.object({
     command: z.string().describe("The bash command to execute."),
   }),
@@ -120,88 +123,18 @@ You can save and recall important information using the memory tool.`,
   },
 });
 
-const messages: ModelMessage[] = [];
+await appendConversation({
+  role: "user",
+  content: prompt,
+  timestamp: new Date().toISOString(),
+});
 
-async function chat(userMessage: string): Promise<string> {
-  messages.push({ role: "user", content: userMessage });
-  await appendConversation({
-    role: "user",
-    content: userMessage,
-    timestamp: new Date().toISOString(),
-  });
+const result = await memoryAgent.generate({ prompt });
 
-  const stream = await memoryAgent.stream({ messages });
-  let responseText = "";
+await appendConversation({
+  role: "assistant",
+  content: result.text,
+  timestamp: new Date().toISOString(),
+});
 
-  process.stdout.write(`${assistantColor}Assistant:${resetColor} `);
-
-  for await (const part of stream.fullStream) {
-    if (part.type === "tool-call") {
-      const preview = formatToolCallPreview(part.input);
-      if (preview) {
-        process.stdout.write(
-          `\n${toolColor}[${part.toolName}: ${preview}]${resetColor}\n`
-        );
-      } else {
-        process.stdout.write(`\n${toolColor}[${part.toolName}]${resetColor}\n`);
-      }
-      continue;
-    }
-
-    if (part.type === "text-delta") {
-      responseText += part.text;
-      process.stdout.write(part.text);
-    }
-  }
-
-  process.stdout.write("\n\n");
-
-  messages.push({ role: "assistant", content: responseText });
-  await appendConversation({
-    role: "assistant",
-    content: responseText,
-    timestamp: new Date().toISOString(),
-  });
-
-  return responseText;
-}
-
-async function main(): Promise<void> {
-  const rl = readline.createInterface({
-    input: process.stdin,
-    output: process.stdout,
-  });
-
-  console.log(`Memory Agent`);
-  console.log(`Instance: ${instanceId}`);
-  console.log(`Root: ${displayRoot}`);
-  console.log(`Type 'exit' to quit.\n`);
-
-  const prompt = (): void => {
-    rl.question("You: ", async (input) => {
-      const trimmed = input.trim();
-
-      if (trimmed.toLowerCase() === "exit") {
-        rl.close();
-        return;
-      }
-
-      if (!trimmed) {
-        prompt();
-        return;
-      }
-
-      try {
-        await chat(trimmed);
-      } catch (error) {
-        console.error("Error:", error);
-      }
-
-      prompt();
-    });
-  };
-
-  prompt();
-}
-
-await main();
+console.log(result.text);
