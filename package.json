@@ -17,6 +17,7 @@
     "zod": "^4.3.6"
   },
   "scripts": {
-    "dev": "bun run src/index.ts"
+    "bash": "bun run src/bash/index.ts",
+    "structured-actions": "bun run src/structured-actions/index.ts"
   }
 }
