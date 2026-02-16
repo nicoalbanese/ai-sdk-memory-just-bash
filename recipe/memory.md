@@ -16,7 +16,7 @@ The question is where to store memories. Files organized in a filesystem-like st
 - **Familiarity**: language models are deeply familiar with files and paths from their training data
 - **Hierarchy**: a directory structure can be leveraged to create deep and organized memory banks, grouping memories by topic, time, or type
 
-The key insight is that "filesystem" here is an abstraction. The backing store does not matter -- it could be a real sandboxed filesystem, an in-memory virtual filesystem, or a simulated shim over Postgres. What matters is the concept: files organized in a hierarchical structure, and an interface that can manipulate, search, read, and edit those files. That is the primitive.
+The key insight is that "filesystem" here is an abstraction. The backing store does not matter. It could be a real sandboxed filesystem, an in-memory virtual filesystem, or a simulated shim over Postgres. What matters is the concept: files organized in a hierarchical structure, and an interface that can manipulate, search, read, and edit those files. That is the primitive.
 
 ## The Interface: A Memory Tool
 
@@ -47,12 +47,12 @@ The alternative is to back the memory tool with bash. Models are remarkably prof
 Not all memories are equal. They differ in how they are stored, how often they are accessed, and when they are surfaced:
 
 - **Core Memory**: information that should be included in every single turn. This can range from the user's name to instructions for where to find other memories. Core memory is injected directly into the system prompt, so the model always has it without needing a tool call.
-- **Archival Memory**: a notes folder or file where the model stores detailed knowledge. Think of it as the model's notebook -- facts, summaries, and observations it writes down for later. The model reads and writes archival memory on demand through the memory tool.
+- **Archival Memory**: a notes folder or file where the model stores detailed knowledge. Think of it as the model's notebook: facts, summaries, and observations it writes down for later. The model reads and writes archival memory on demand through the memory tool.
 - **Recall Memory**: the conversations themselves. By persisting full turn-by-turn history, the model can search previous interactions to surface relevant context from past discussions.
 
 ## What We Will Build
 
-The implementation in this recipe is a simplified demonstration of these concepts. For the bash layer, we will use [just-bash](https://github.com/vercel-labs/just-bash) -- a JavaScript-based bash interpreter with pluggable filesystem support and a built-in AST parser. It gives us a bash interface without spawning a real shell process, and the AST parser enables command validation for safety. For the filesystem, we will use its `ReadWriteFs` adapter, which reads and writes directly to a real directory on disk.
+The implementation in this recipe is a simplified demonstration of these concepts. For the bash layer, we will use [just-bash](https://github.com/vercel-labs/just-bash), a JavaScript-based bash interpreter with pluggable filesystem support and a built-in AST parser. It gives us a bash interface without spawning a real shell process, and the AST parser enables command validation for safety. For the filesystem, we will use its `ReadWriteFs` adapter, which reads and writes directly to a real directory on disk.
 
 The memory layout is a `.memory` directory with three files, each mapping to one of the memory types above:
 
@@ -81,11 +81,11 @@ bun add ai @ai-sdk/anthropic just-bash zod
 
 Before building the agent, you need three pieces of infrastructure. These are implementation-specific (full code is in the [Appendix](#appendix-implementation-details) below), but the concepts are universal:
 
-1. **Bootstrap the filesystem.** On startup, ensure the memory directory and its files exist with sensible defaults. This is a one-time setup step -- create the directory if missing, seed each file with starter content if it does not already exist, and add the memory directory to `.gitignore` to keep it local and private.
+1. **Bootstrap the filesystem.** On startup, ensure the memory directory and its files exist with sensible defaults. This is a one-time setup step: create the directory if missing, seed each file with starter content if it does not already exist, and add the memory directory to `.gitignore` to keep it local and private.
 
 2. **Helper functions for core memory and conversation logging.** You need a way to read core memory (so you can inject it into the system prompt) and a way to append conversation entries. Conversations are stored as JSONL (one JSON object per line), which makes them easy to `grep` for keywords and pipe through `jq` for formatting.
 
-3. **Command validation (for the bash-backed approach).** If you give the model a bash tool, you must validate commands before execution. Users can craft prompts that trick the model into running harmful commands -- this is non-negotiable. The recommended approach is AST-based validation: parse the command into a syntax tree, walk every node (including pipelines, subshells, loops, and conditionals), and reject anything not in your allowlist. This is significantly more robust than string matching or regex. See the [Appendix](#appendix-command-guard) for a full implementation using the `just-bash` AST parser.
+3. **Command validation (for the bash-backed approach).** If you give the model a bash tool, you must validate commands before execution. Users can craft prompts that trick the model into running harmful commands, and preventing this is non-negotiable. The recommended approach is AST-based validation: parse the command into a syntax tree, walk every node (including pipelines, subshells, loops, and conditionals), and reject anything not in your allowlist. This is significantly more robust than string matching or regex. See the [Appendix](#appendix-command-guard) for a full implementation using the `just-bash` AST parser.
 
 ## Step 1: Define the Memory Tool
 
@@ -152,7 +152,7 @@ Examples:
 
 `ReadWriteFs` reads and writes directly to the real filesystem, rooted at `process.cwd()`. Paths inside the bash interpreter map directly to disk: `/.memory/core.md` resolves to `<project-root>/.memory/core.md`.
 
-The safety pipeline has two layers: the AST-based command guard rejects unapproved commands before they reach the interpreter, and `just-bash` itself is a JavaScript-based bash implementation (no real shell process is spawned). Note that while the bash interpreter runs in JavaScript, the filesystem is real -- commands read and write actual files on disk. This is why the command guard is critical.
+The safety pipeline has two layers: the AST-based command guard rejects unapproved commands before they reach the interpreter, and `just-bash` itself is a JavaScript-based bash implementation (no real shell process is spawned). Note that while the bash interpreter runs in JavaScript, the filesystem is real and commands read and write actual files on disk. This is why the command guard is critical.
 
 ## Step 2: Create the Agent
 
@@ -305,7 +305,7 @@ async function appendConversation(entry: {
 
 ### Appendix: Command Guard {#appendix-command-guard}
 
-The AST-based command guard walks every node in the parsed command (including pipelines, subshells, loops, and conditionals) and rejects anything not in the allowlist. This is significantly more robust than string matching or regex. If a command name is dynamically constructed (e.g., via variable expansion), `extractLiteralWord` returns `null` and the command is not added to the allowlist check. Since `just-bash` is a JavaScript-based interpreter (not a real shell), dynamically constructed commands that bypass the allowlist check will fail to resolve to real binaries -- an acceptable tradeoff.
+The AST-based command guard walks every node in the parsed command (including pipelines, subshells, loops, and conditionals) and rejects anything not in the allowlist. This is significantly more robust than string matching or regex. If a command name is dynamically constructed (e.g., via variable expansion), `extractLiteralWord` returns `null` and the command is not added to the allowlist check. Since `just-bash` is a JavaScript-based interpreter (not a real shell), dynamically constructed commands that bypass the allowlist check will fail to resolve to real binaries, which is an acceptable tradeoff.
 
 ```ts
 import {

@@ -49,13 +49,13 @@ const result = await agent.generate({
 });
 ```
 
-The tool receives structured commands (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`), each with a `path` scoped to `/memories`. Your `execute` function maps these to your storage backend -- the filesystem, a database, or any other persistence layer.
+The tool receives structured commands (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`), each with a `path` scoped to `/memories`. Your `execute` function maps these to your storage backend (the filesystem, a database, or any other persistence layer).
 
-**When to use this**: you want memory with minimal implementation effort and are already using Anthropic models. The tradeoff is provider lock-in -- this tool only works with Claude.
+**When to use this**: you want memory with minimal implementation effort and are already using Anthropic models. The tradeoff is provider lock-in since this tool only works with Claude.
 
 ## Memory Providers
 
-Another approach is to use a provider that has memory built in. These providers wrap an external memory service and expose it through the AI SDK's standard interface. Memory storage, retrieval, and injection happen transparently -- you do not define any tools yourself.
+Another approach is to use a provider that has memory built in. These providers wrap an external memory service and expose it through the AI SDK's standard interface. Memory storage, retrieval, and injection happen transparently. You do not define any tools yourself.
 
 ### Letta
 
@@ -148,11 +148,11 @@ pnpm add @mem0/vercel-ai-provider
 
 See the [Mem0 provider documentation](/providers/community-providers/mem0) for full setup and configuration.
 
-**When to use memory providers**: These providers are a good fit when you want memory without building any storage infrastructure. The tradeoff is that memory behavior is controlled by the provider -- you have less visibility into what gets stored and how it is retrieved. You also take on a dependency on an external service.
+**When to use memory providers**: These providers are a good fit when you want memory without building any storage infrastructure. The tradeoff is that memory behavior is controlled by the provider, so you have less visibility into what gets stored and how it is retrieved. You also take on a dependency on an external service.
 
 ## Custom Tool
 
-The most flexible approach is to build your own memory tool from scratch. You control the storage format, the interface, and the retrieval logic. This requires the most upfront work but gives you full ownership of how memory works -- no provider lock-in, no external dependencies.
+The most flexible approach is to build your own memory tool from scratch. You control the storage format, the interface, and the retrieval logic. This requires the most upfront work but gives you full ownership of how memory works, with no provider lock-in and no external dependencies.
 
 There are two common patterns:
 
