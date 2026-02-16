@@ -55,7 +55,7 @@ The tool receives structured commands (`view`, `create`, `str_replace`, `insert`
 
 ## Memory Providers
 
-Another approach is to use a provider that has memory built in. These providers wrap an external memory service and expose it through the AI SDK's standard `generateText` / `streamText` interface. Memory storage, retrieval, and injection happen transparently -- you do not define any tools yourself.
+Another approach is to use a provider that has memory built in. These providers wrap an external memory service and expose it through the AI SDK's standard interface. Memory storage, retrieval, and injection happen transparently -- you do not define any tools yourself.
 
 ### Letta
 
@@ -63,15 +63,18 @@ Another approach is to use a provider that has memory built in. These providers 
 
 ```ts
 import { lettaCloud } from "@letta-ai/vercel-ai-sdk-provider";
-import { generateText } from "ai";
+import { ToolLoopAgent } from "ai";
 
-const result = await generateText({
+const agent = new ToolLoopAgent({
   model: lettaCloud(),
   providerOptions: {
     letta: {
       agent: { id: "your-agent-id" },
     },
   },
+});
+
+const result = await agent.generate({
   prompt: "Remember that my favorite editor is Neovim",
 });
 ```
@@ -79,9 +82,10 @@ const result = await generateText({
 You can also use Letta's built-in memory tools alongside custom tools:
 
 ```ts
-import { streamText } from "ai";
+import { lettaCloud } from "@letta-ai/vercel-ai-sdk-provider";
+import { ToolLoopAgent } from "ai";
 
-const result = streamText({
+const agent = new ToolLoopAgent({
   model: lettaCloud(),
   tools: {
     core_memory_append: lettaCloud.tool("core_memory_append"),
@@ -93,15 +97,18 @@ const result = streamText({
       agent: { id: "your-agent-id" },
     },
   },
+});
+
+const stream = agent.stream({
   prompt: "What do you remember about me?",
 });
 ```
 
 ```bash
-bun add @letta-ai/vercel-ai-sdk-provider
+pnpm add @letta-ai/vercel-ai-sdk-provider
 ```
 
-See the [Letta provider documentation](https://ai-sdk.dev/providers/community-providers/letta) for full setup and configuration.
+See the [Letta provider documentation](/providers/community-providers/letta) for full setup and configuration.
 
 ### Mem0
 
@@ -109,7 +116,7 @@ See the [Letta provider documentation](https://ai-sdk.dev/providers/community-pr
 
 ```ts
 import { createMem0 } from "@mem0/vercel-ai-provider";
-import { generateText } from "ai";
+import { ToolLoopAgent } from "ai";
 
 const mem0 = createMem0({
   provider: "openai",
@@ -117,8 +124,11 @@ const mem0 = createMem0({
   apiKey: process.env.OPENAI_API_KEY,
 });
 
-const { text } = await generateText({
+const agent = new ToolLoopAgent({
   model: mem0("gpt-4.1", { user_id: "user-123" }),
+});
+
+const { text } = await agent.generate({
   prompt: "Remember that my favorite editor is Neovim",
 });
 ```
@@ -133,14 +143,12 @@ const context = await retrieveMemories(prompt, { user_id: "user-123" });
 ```
 
 ```bash
-bun add @mem0/vercel-ai-provider
+pnpm add @mem0/vercel-ai-provider
 ```
 
-See the [Mem0 provider documentation](https://ai-sdk.dev/providers/community-providers/mem0) for full setup and configuration.
+See the [Mem0 provider documentation](/providers/community-providers/mem0) for full setup and configuration.
 
-### When to use memory providers
-
-These providers are a good fit when you want memory without building any storage infrastructure. The tradeoff is that memory behavior is controlled by the provider -- you have less visibility into what gets stored and how it is retrieved. You also take on a dependency on an external service.
+**When to use memory providers**: These providers are a good fit when you want memory without building any storage infrastructure. The tradeoff is that memory behavior is controlled by the provider -- you have less visibility into what gets stored and how it is retrieved. You also take on a dependency on an external service.
 
 ## Custom Tool
 
