@@ -48,7 +48,7 @@ Not all memories are equal. They differ in how they are stored, how often they a
 
 ## What We Will Build
 
-The implementation in this recipe is a simplified demonstration of these concepts. For the filesystem layer, we will use [just-bash](https://github.com/vercel-labs/just-bash) -- a sandboxed bash interpreter with a virtual filesystem and a built-in AST parser. It gives us both the filesystem abstraction and a bash interface in a single package, with the AST parser enabling command validation for safety.
+The implementation in this recipe is a simplified demonstration of these concepts. For the bash layer, we will use [just-bash](https://github.com/vercel-labs/just-bash) -- a JavaScript-based bash interpreter with pluggable filesystem support and a built-in AST parser. It gives us a bash interface without spawning a real shell process, and the AST parser enables command validation for safety. For the filesystem, we will use its `ReadWriteFs` adapter, which reads and writes directly to a real directory on disk.
 
 The memory layout is a `.memory` directory with three files, each mapping to one of the memory types above:
 
@@ -64,7 +64,7 @@ The memory layout is a `.memory` directory with three files, each mapping to one
 To follow this guide, you need:
 
 1. **AI SDK v6** with `ToolLoopAgent` and `tool`
-2. **[just-bash](https://github.com/nichochar/just-bash)**: A sandboxed bash interpreter with a virtual filesystem and a built-in AST parser (used for both execution and command validation)
+2. **[just-bash](https://github.com/nichochar/just-bash)**: A JavaScript-based bash interpreter with pluggable filesystem support and a built-in AST parser (used for both execution and command validation)
 3. **Zod v4** for tool input schemas
 
 Install the dependencies:
@@ -146,9 +146,9 @@ Examples:
 });
 ```
 
-The `ReadWriteFs` bridges the `just-bash` virtual filesystem to your real filesystem, rooted at `process.cwd()`. This means `/.memory/core.md` inside the sandbox maps to `<project-root>/.memory/core.md` on disk.
+`ReadWriteFs` reads and writes directly to the real filesystem, rooted at `process.cwd()`. Paths inside the bash interpreter map directly to disk: `/.memory/core.md` resolves to `<project-root>/.memory/core.md`.
 
-The safety pipeline has two layers: the AST-based command guard rejects unapproved commands before they reach the interpreter, and `just-bash` itself is a sandboxed JavaScript-based bash implementation (no real shell process is spawned).
+The safety pipeline has two layers: the AST-based command guard rejects unapproved commands before they reach the interpreter, and `just-bash` itself is a JavaScript-based bash implementation (no real shell process is spawned). Note that while the bash interpreter runs in JavaScript, the filesystem is real -- commands read and write actual files on disk. This is why the command guard is critical.
 
 ## Step 2: Create the Agent
 
@@ -221,7 +221,7 @@ A typical interaction looks like this:
 ## Learn More
 
 - [AI SDK documentation](https://ai-sdk.dev/docs) for `ToolLoopAgent`, `tool`, and `generateText`
-- [just-bash](https://github.com/nichochar/just-bash) for the sandboxed bash interpreter and AST parser
+- [just-bash](https://github.com/nichochar/just-bash) for the JavaScript-based bash interpreter and AST parser
 - [AI SDK examples](https://github.com/vercel/ai/tree/main/examples) for more agent patterns
 
 ---
@@ -301,7 +301,7 @@ async function appendConversation(entry: {
 
 ### Appendix: Command Guard {#appendix-command-guard}
 
-The AST-based command guard walks every node in the parsed command (including pipelines, subshells, loops, and conditionals) and rejects anything not in the allowlist. This is significantly more robust than string matching or regex. If a command name is dynamically constructed (e.g., via variable expansion), `extractLiteralWord` returns `null` and the command is not added to the allowlist check. Since `just-bash` is a sandboxed interpreter (not a real shell), this is an acceptable tradeoff.
+The AST-based command guard walks every node in the parsed command (including pipelines, subshells, loops, and conditionals) and rejects anything not in the allowlist. This is significantly more robust than string matching or regex. If a command name is dynamically constructed (e.g., via variable expansion), `extractLiteralWord` returns `null` and the command is not added to the allowlist check. Since `just-bash` is a JavaScript-based interpreter (not a real shell), dynamically constructed commands that bypass the allowlist check will fail to resolve to real binaries -- an acceptable tradeoff.
 
 ```ts
 import {
