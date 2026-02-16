@@ -1,0 +1,27 @@
+{
+  "/memory/core.md": {
+    "content": "IyBDb3JlIE1lbW9yeQpUaGlzIGZpbGUgY29udGFpbnMgZXNzZW50aWFsIGluZm9ybWF0aW9uIHRoYXQgaXMgYWx3YXlzIGxvYWRlZCBpbnRvIGNvbnRleHQuCkFkZCBmdW5kYW1lbnRhbCBmYWN0cyBhYm91dCB0aGUgdXNlciBoZXJlLgoKIyMgVXNlciBJZGVudGl0eQotIE5hbWUgaXMgTmljbwoKIyMgQ3VycmVudCBMb2NhdGlvbgotIEN1cnJlbnRseSBpbiBTdCBNb3JpdHogKHNraWluZywgd29ya2luZyByZW1vdGVseSkKCiMjIEtleSBQcmVmZXJlbmNlcwotIExpdmVzIGluIExvbmRvbgoKIyMgSW1wb3J0YW50IENvbnRleHQKLSBXb3JrcyBhdCBWZXJjZWwgb24gdGhlIEFJIFNESwotIExpdmVzIGluIExvbmRvbgo=",
+    "mode": 420,
+    "mtime": "2026-02-16T09:14:00.106Z"
+  },
+  "/memory/long-term/README.md": {
+    "content": "IyBMb25nLXRlcm0gTWVtb3J5ClN0b3JlIHNlYXJjaGFibGUgbWVtb3JpZXMgaGVyZSBvcmdhbml6ZWQgYnkgdG9waWMuClVzZSBncmVwIHRvIHNlYXJjaCBhY3Jvc3MgZmlsZXMgd2hlbiByZWxldmFudCBpbmZvcm1hdGlvbiBpcyBuZWVkZWQuCgpTdWdnZXN0ZWQgb3JnYW5pemF0aW9uOgotIGNvbnZlcnNhdGlvbnMubG9nIC0gVGltZXN0YW1wZWQgY29udmVyc2F0aW9uIHN1bW1hcmllcwotIGZhY3RzLm1kIC0gRmFjdHVhbCBpbmZvcm1hdGlvbiBsZWFybmVkIG92ZXIgdGltZQotIHByZWZlcmVuY2VzLm1kIC0gRGV0YWlsZWQgcHJlZmVyZW5jZXMgYW5kIHNldHRpbmdzCi0gcHJvamVjdHMubWQgLSBJbmZvcm1hdGlvbiBhYm91dCB1c2VyJ3MgcHJvamVjdHMK",
+    "mode": 420,
+    "mtime": "2026-01-27T13:58:30.040Z"
+  },
+  "/memory/long-term/projects.md": {
+    "content": "IyBQcm9qZWN0cwoKIyMgb3Blbi1oYXJuZXNzCi0gQSBDbGF1ZGUgQ29kZSBjbG9uZSBidWlsdCBieSBOaWNvIGF0IFZlcmNlbAotIE11bHRpLXBsYXRmb3JtOiB3ZWIgYXBwLCBDTEksIGFuZCBTbGFjayBhcHAgKFNsYWNrIHZlcnNpb24gbm90IHNoaXBwaW5nIGluaXRpYWxseSkKLSBSZWxhdGVkIHRvIEFJIFNESyB3b3JrCi0gU3RhcnRlZCBkZXZlbG9wbWVudCBhcm91bmQgSmFudWFyeSAyMDI1CiMgUHJvamVjdHMKCiMjIE9wZW4gSGFybmVzcwotIENsYXVkZSBDb2RlIGNsb25lIGJlaW5nIGJ1aWx0IGF0IFZlcmNlbAotIEluY2x1ZGVzIHdlYiBhcHAgYW5kIENMSSB2ZXJzaW9ucwotIFNsYWNrIGFwcCB2ZXJzaW9uIGV4aXN0cyBidXQgbm90IHNoaXBwaW5nIGluIGluaXRpYWwgbGF1bmNoCi0gSW5pdGlhbCBsYXVuY2ggcGxhbm5lZCBmb3IgTW9uZGF5LCBGZWIgMTYKLSBBcyBvZiBlYXJseSBGZWIgMjAyNTogd29ya2luZyByZW1vdGVseSBmcm9tIFN0IE1vcml0eiB3aGlsZSBkZXZlbG9waW5nCgo=",
+    "mode": 420,
+    "mtime": "2026-02-16T09:06:33.292Z"
+  },
+  "/memory/long-term/travel.md": {
+    "content": "IyBUcmF2ZWwgJiBMb2NhdGlvbnNcblxuIyMgMjAyNi0wMi0xNlxuLSBJbiBTdCBNb3JpdHosIHNub3dpbmcK",
+    "mode": 420,
+    "mtime": "2026-02-16T09:05:10.318Z"
+  },
+  "/memory/long-term/conversations.log": {
+    "content": "TW9uIEZlYiAxNiAxMDowNToyMCBFdXJvcGUvUm9tZSAyMDI2OiBOaWNvIGlzIGluIFN0IE1vcml0eiwgc2tpaW5nIGFuZCB3b3JraW5nIHJlbW90ZWx5Cg==",
+    "mode": 420,
+    "mtime": "2026-02-16T09:05:20.644Z"
+  }
+}
