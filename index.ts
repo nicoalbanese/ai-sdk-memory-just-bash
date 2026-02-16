@@ -1,62 +1,97 @@
-import {
-  ToolLoopAgent,
-  tool,
-  type ModelMessage,
-} from "ai";
-import { Bash, InMemoryFs } from "just-bash";
+import { ToolLoopAgent, tool, type ModelMessage } from "ai";
+import { Bash, ReadWriteFs } from "just-bash";
 import { z } from "zod";
-import * as readline from "readline";
-import { formatStreamPart } from "./stream-formatter";
+import * as readline from "node:readline";
+import { appendFile, readFile } from "node:fs/promises";
+import { join, relative } from "node:path";
 import {
-  persistFilesystem,
-  loadPersistedFiles,
-  DEFAULT_FILES,
+  ensureInstanceFilesystem,
+  getInstanceIdFromArgv,
 } from "./memory-fs";
-import { ConversationLog } from "./conversation-log";
 
-// Initialize filesystem - either from persisted state or defaults
-const persistedFiles = await loadPersistedFiles();
-const fs = new InMemoryFs(persistedFiles ?? DEFAULT_FILES);
+const instanceId = getInstanceIdFromArgv(process.argv[2]);
+const instanceFs = await ensureInstanceFilesystem(instanceId);
 
-// Initialize conversation log for this session
-const conversationLog = new ConversationLog();
-await conversationLog.init();
+const fs = new ReadWriteFs({ root: instanceFs.rootDir });
+const bash = new Bash({ fs, cwd: "/workspace" });
+const conversationsPath = join(instanceFs.rootDir, "memory", "conversations.jsonl");
+const today = new Date().toISOString().slice(0, 10);
+const displayRoot = `./${relative(process.cwd(), instanceFs.rootDir)}`;
+const assistantColor = "\x1b[32m";
+const toolColor = "\x1b[90m";
+const resetColor = "\x1b[0m";
 
-// Load all past conversation logs into the virtual FS so the agent can search them
-await conversationLog.syncToFs(fs);
+function formatToolCallPreview(input: unknown): string {
+  if (typeof input !== "object" || input === null) {
+    return "";
+  }
 
-// Track the latest user message for the onFinish callback
-let latestUserMessage = "";
+  if (!("command" in input)) {
+    return "";
+  }
 
-const bash = new Bash({
-  fs,
-  cwd: "/memory",
-});
+  const command = input.command;
+  if (typeof command !== "string") {
+    return "";
+  }
 
-// Helper to get core memory content
-async function getCoreMemory(): Promise<string> {
-  const result = await fs.readFile("/memory/core.md");
-  return result || "";
+  const normalized = command.replace(/\s+/g, " ").trim();
+  if (!normalized) {
+    return "";
+  }
+
+  const limit = 48;
+  if (normalized.length <= limit) {
+    return normalized;
+  }
+
+  return `${normalized.slice(0, limit)}...`;
 }
 
-// Custom bash tool for memory operations
-const bashTool = tool({
-  description: `Execute bash commands in a sandboxed virtual filesystem.
-Use this to store and retrieve memories. Available commands include:
-- cat, ls, mkdir, rm, echo, grep, find, sed, etc.
-- jq for JSON processing
+interface ConversationEntry {
+  role: "user" | "assistant";
+  content: string;
+  timestamp: string;
+}
 
-Memory structure:
-- /memory/core.md - Essential facts always loaded into context (edit directly)
-- /memory/long-term/ - Searchable memories organized by topic
+async function appendConversation(entry: ConversationEntry): Promise<void> {
+  await appendFile(conversationsPath, `${JSON.stringify(entry)}\n`, "utf8");
+}
+
+async function readCoreMemory(): Promise<string> {
+  const corePath = join(instanceFs.rootDir, "memory", "core.md");
+  try {
+    return await readFile(corePath, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+const memoryTool = tool({
+  description: `Run bash commands to manage memory files.
+
+Inside the tool, use virtual paths:
+- /memory/core.md for key facts that should be reused later
+- /memory/notes.md for detailed notes
+- /memory/conversations.jsonl for full turn history
+- /workspace for scratch files and experiments
+
+Rules:
+- Store durable memories in /memory
+- Keep /memory/core.md short and focused
+- Prefer append-friendly notes in /memory/notes.md for details
+- Store full conversation turns in /memory/conversations.jsonl
+- Use grep, cat, ls, mkdir, and echo to read and write memory
 
 Examples:
-- Update core memory: sed -i 's/- (no information yet)/- User is named Alex/' /memory/core.md
-- Search long-term: grep -r "project" /memory/long-term/
-- Append to log: echo "$(date): User mentioned they like hiking" >> /memory/long-term/conversations.log
-- Create topic file: echo "# Cooking\\n- Prefers Italian food" > /memory/long-term/hobbies.md`,
+- cat /memory/core.md
+- echo "- User prefers concise answers" >> /memory/core.md
+- grep -n "project" /memory/notes.md
+- echo "2026-02-16: user started a Rust CLI" >> /memory/notes.md
+- grep -n "budget" /memory/conversations.jsonl
+- tail -n 40 /memory/conversations.jsonl | jq -c '.role + ": " + .content'`,
   inputSchema: z.object({
-    command: z.string().describe("The bash command to execute"),
+    command: z.string().describe("The bash command to execute."),
   }),
   execute: async ({ command }) => {
     const result = await bash.exec(command);
@@ -68,125 +103,85 @@ Examples:
   },
 });
 
-// Create the memory agent with dynamic instructions via prepareCall
 const memoryAgent = new ToolLoopAgent({
   model: "anthropic/claude-haiku-4.5",
-  tools: { bash: bashTool },
-  onFinish: async ({ text }) => {
-    const now = new Date().toISOString();
-
-    await conversationLog.append({
-      role: "user",
-      content: latestUserMessage,
-      timestamp: now,
-    });
-    await conversationLog.append({
-      role: "assistant",
-      content: text,
-      timestamp: now,
-    });
-
-    // Sync the updated log into the virtual FS
-    await conversationLog.syncToFs(fs);
-  },
-  prepareCall: async ({ options, ...settings }) => {
-    const coreMemory = await getCoreMemory();
-
+  tools: { memory: memoryTool },
+  prepareCall: async (settings) => {
+    const coreMemory = await readCoreMemory();
     return {
       ...settings,
-      instructions: `You are a helpful assistant with persistent memory. Today's date is ${new Date().toLocaleDateString()}.
+      instructions: `Today's date is ${today}.
 
-## Core Memory (always loaded)
+Core memory:
 ${coreMemory}
 
-## Memory Management Instructions
-You have three types of memory:
-
-1. **Core Memory** (/memory/core.md)
-   - Contains essential, always-relevant information
-   - Loaded into every conversation
-   - Update this for fundamental facts: user's name, key preferences, important context
-   - Keep it concise - only truly essential information
-
-2. **Long-term Memory** (/memory/long-term/)
-   - Searchable archive of detailed information
-   - Use grep to search when you need specific information
-   - Organize by topic: conversations.log, facts.md, preferences.md, projects.md, etc.
-   - Good for: conversation summaries, detailed notes, project specifics
-
-3. **Conversation Log** (/memory/conversations/)
-   - Full log of all past conversations stored as JSONL files (one file per session)
-   - Each line is a JSON object with { role, content, timestamp }
-   - Files are named by session start time (e.g. 2026-02-16T14-30-00-000Z.jsonl)
-   - Automatically updated after each conversation turn
-   - Search across all sessions: grep -r "keyword" /memory/conversations/
-   - Use jq for structured queries: cat /memory/conversations/*.jsonl | jq -c 'select(.content | test("keyword"))'
-
-When the user shares information:
-- Essential facts (name, core preferences) -> update core.md
-- Detailed information -> add to appropriate file in long-term/
-
-When asked about past information:
-- Core memory is already loaded above
-- Search long-term memory with: grep -r "keyword" /memory/long-term/
-- Search conversation history with: grep -r "keyword" /memory/conversations/
-
-When the user asks about previous conversations or past interactions:
-- Always search /memory/conversations/ to find relevant past exchanges
-- You can list all sessions with: ls /memory/conversations/
-- You can read a full session with: cat /memory/conversations/<filename>
-- You can search across all sessions with: grep -r "keyword" /memory/conversations/
-- Use this to recall what was discussed, what the user asked, and what you responded`,
+You can save and recall important information using the memory tool.`,
     };
   },
 });
 
-// Conversation history
 const messages: ModelMessage[] = [];
 
-async function chat(userMessage: string) {
-  latestUserMessage = userMessage;
+async function chat(userMessage: string): Promise<string> {
   messages.push({ role: "user", content: userMessage });
+  await appendConversation({
+    role: "user",
+    content: userMessage,
+    timestamp: new Date().toISOString(),
+  });
 
   const stream = await memoryAgent.stream({ messages });
+  let responseText = "";
 
-  let fullText = "";
+  process.stdout.write(`${assistantColor}Assistant:${resetColor} `);
 
   for await (const part of stream.fullStream) {
-    const formatted = formatStreamPart(part);
-    process.stdout.write(formatted);
+    if (part.type === "tool-call") {
+      const preview = formatToolCallPreview(part.input);
+      if (preview) {
+        process.stdout.write(
+          `\n${toolColor}[${part.toolName}: ${preview}]${resetColor}\n`
+        );
+      } else {
+        process.stdout.write(`\n${toolColor}[${part.toolName}]${resetColor}\n`);
+      }
+      continue;
+    }
+
     if (part.type === "text-delta") {
-      fullText += part.text;
+      responseText += part.text;
+      process.stdout.write(part.text);
     }
   }
 
-  messages.push({ role: "assistant", content: fullText });
-  console.log("\n");
+  process.stdout.write("\n\n");
 
-  // Persist memory state after each interaction
-  await persistFilesystem(fs);
+  messages.push({ role: "assistant", content: responseText });
+  await appendConversation({
+    role: "assistant",
+    content: responseText,
+    timestamp: new Date().toISOString(),
+  });
+
+  return responseText;
 }
 
-async function main() {
+async function main(): Promise<void> {
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
   });
 
-  // Save on Ctrl+C
-  process.on("SIGINT", async () => {
-    console.log("\nSaving memory...");
-    await persistFilesystem(fs);
-    process.exit(0);
-  });
+  console.log(`Memory Agent`);
+  console.log(`Instance: ${instanceId}`);
+  console.log(`Root: ${displayRoot}`);
+  console.log(`Type 'exit' to quit.\n`);
 
-  console.log("Memory Agent (type 'exit' to quit)\n");
-
-  const prompt = () => {
-    rl.question("\x1b[36mYou:\x1b[0m ", async (input) => {
+  const prompt = (): void => {
+    rl.question("You: ", async (input) => {
       const trimmed = input.trim();
+
       if (trimmed.toLowerCase() === "exit") {
-        await persistFilesystem(fs);
         rl.close();
         return;
       }
@@ -197,7 +192,6 @@ async function main() {
       }
 
       try {
-        process.stdout.write("\x1b[33mAssistant:\x1b[0m ");
         await chat(trimmed);
       } catch (error) {
         console.error("Error:", error);
@@ -210,4 +204,4 @@ async function main() {
   prompt();
 }
 
-main();
+await main();

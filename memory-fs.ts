@@ -1,71 +1,64 @@
-import { InMemoryFs, type InitialFiles } from "just-bash";
+import { access, mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
-const STATE_FILE = "./memory-state.json";
+const INSTANCES_ROOT = "persisted-instances";
 
-export const DEFAULT_FILES: InitialFiles = {
-  "/memory/core.md": `# Core Memory
-This file contains essential information that is always loaded into context.
-Add fundamental facts about the user here.
+const DEFAULT_CORE_MEMORY = `# Core Memory
+- Keep this short.
+- Put stable user facts here.
+`;
 
-## User Identity
-- Name is Nico
+const DEFAULT_NOTES = `# Notes
+Use this file for detailed memories and timestamped notes.
+`;
 
-## Key Preferences
-- (no information yet)
+const DEFAULT_CONVERSATIONS = "";
 
-## Important Context
-- (no information yet)
-`,
-  "/memory/long-term/README.md": `# Long-term Memory
-Store searchable memories here organized by topic.
-Use grep to search across files when relevant information is needed.
-
-Suggested organization:
-- conversations.log - Timestamped conversation summaries
-- facts.md - Factual information learned over time
-- preferences.md - Detailed preferences and settings
-- projects.md - Information about user's projects
-`,
-};
-
-interface PersistedFile {
-  content: string; // base64
-  mode?: number;
-  mtime?: string;
+function parseInstanceId(input: string | undefined): string {
+  const value = (input ?? "default").trim();
+  const valid = /^[a-z0-9][a-z0-9-_]{0,63}$/;
+  if (!valid.test(value)) {
+    throw new Error(
+      "Invalid instance id. Use lowercase letters, numbers, hyphen, and underscore."
+    );
+  }
+  return value;
 }
 
-type PersistedData = Record<string, PersistedFile>;
-
-export async function persistFilesystem(fs: InMemoryFs): Promise<void> {
-  const data: PersistedData = {};
-  for (const path of fs.getAllPaths()) {
-    if (!path.startsWith("/memory/")) continue;
-    const stat = await fs.lstat(path);
-    if (stat.isFile) {
-      data[path] = {
-        content: Buffer.from(await fs.readFileBuffer(path)).toString("base64"),
-        mode: stat.mode,
-        mtime: stat.mtime.toISOString(),
-      };
-    }
+async function ensureFile(path: string, content: string): Promise<void> {
+  try {
+    await access(path);
+  } catch {
+    await writeFile(path, content, "utf8");
   }
-  await Bun.write(STATE_FILE, JSON.stringify(data, null, 2));
 }
 
-export async function loadPersistedFiles(): Promise<InitialFiles | null> {
-  const file = Bun.file(STATE_FILE);
-  if (await file.exists()) {
-    const data: PersistedData = await file.json();
-    const initialFiles: InitialFiles = {};
-    for (const [path, entry] of Object.entries(data)) {
-      if (!entry.content) continue;
-      initialFiles[path] = {
-        content: new Uint8Array(Buffer.from(entry.content, "base64")),
-        mode: entry.mode,
-        mtime: entry.mtime ? new Date(entry.mtime) : undefined,
-      };
-    }
-    return initialFiles;
-  }
-  return null;
+export interface InstanceFilesystem {
+  instanceId: string;
+  rootDir: string;
+}
+
+export function getInstanceIdFromArgv(arg: string | undefined): string {
+  return parseInstanceId(arg);
+}
+
+export async function ensureInstanceFilesystem(
+  rawInstanceId: string
+): Promise<InstanceFilesystem> {
+  const instanceId = parseInstanceId(rawInstanceId);
+  const rootDir = resolve(process.cwd(), INSTANCES_ROOT, instanceId);
+  const memoryDir = join(rootDir, "memory");
+  const workspaceDir = join(rootDir, "workspace");
+
+  await mkdir(memoryDir, { recursive: true });
+  await mkdir(workspaceDir, { recursive: true });
+
+  await ensureFile(join(memoryDir, "core.md"), DEFAULT_CORE_MEMORY);
+  await ensureFile(join(memoryDir, "notes.md"), DEFAULT_NOTES);
+  await ensureFile(
+    join(memoryDir, "conversations.jsonl"),
+    DEFAULT_CONVERSATIONS
+  );
+
+  return { instanceId, rootDir };
 }
