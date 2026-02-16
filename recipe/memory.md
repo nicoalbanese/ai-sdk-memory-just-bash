@@ -1,5 +1,9 @@
+---
+title: Build a Custom Memory Tool
+description: Build a bash-backed memory tool with filesystem persistence, AST-based command validation, and system prompt injection.
+---
 
-# Add Memory to Your Agent
+# Build a Custom Memory Tool
 
 Memory is saving the right information at the right time and in the right place, then injecting it back into the conversation when it matters. That is the entire concept. An agent without memory treats every conversation as its first. An agent with memory builds context over time, recalls previous interactions, and adapts to the user.
 
