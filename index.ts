@@ -14,10 +14,21 @@ import {
   loadPersistedFiles,
   DEFAULT_FILES,
 } from "./memory-fs";
+import { ConversationLog } from "./conversation-log";
 
 // Initialize filesystem - either from persisted state or defaults
 const persistedFiles = await loadPersistedFiles();
 const fs = new InMemoryFs(persistedFiles ?? DEFAULT_FILES);
+
+// Initialize conversation log for this session
+const conversationLog = new ConversationLog();
+await conversationLog.init();
+
+// Load all past conversation logs into the virtual FS so the agent can search them
+await conversationLog.syncToFs(fs);
+
+// Track the latest user message for the onFinish callback
+let latestUserMessage = "";
 
 const bash = new Bash({
   fs,
@@ -61,8 +72,25 @@ Examples:
 
 // Create the memory agent with dynamic instructions via prepareCall
 const memoryAgent = new ToolLoopAgent({
-  model: "openai/gpt-5.1-codex-mini",
+  model: "anthropic/claude-haiku-4.5",
   tools: { bash: bashTool },
+  onFinish: async ({ text }) => {
+    const now = new Date().toISOString();
+
+    await conversationLog.append({
+      role: "user",
+      content: latestUserMessage,
+      timestamp: now,
+    });
+    await conversationLog.append({
+      role: "assistant",
+      content: text,
+      timestamp: now,
+    });
+
+    // Sync the updated log into the virtual FS
+    await conversationLog.syncToFs(fs);
+  },
   prepareCall: async ({ options, ...settings }) => {
     const coreMemory = await getCoreMemory();
 
@@ -74,7 +102,7 @@ const memoryAgent = new ToolLoopAgent({
 ${coreMemory}
 
 ## Memory Management Instructions
-You have two types of memory:
+You have three types of memory:
 
 1. **Core Memory** (/memory/core.md)
    - Contains essential, always-relevant information
@@ -88,13 +116,29 @@ You have two types of memory:
    - Organize by topic: conversations.log, facts.md, preferences.md, projects.md, etc.
    - Good for: conversation summaries, detailed notes, project specifics
 
+3. **Conversation Log** (/memory/conversations/)
+   - Full log of all past conversations stored as JSONL files (one file per session)
+   - Each line is a JSON object with { role, content, timestamp }
+   - Files are named by session start time (e.g. 2026-02-16T14-30-00-000Z.jsonl)
+   - Automatically updated after each conversation turn
+   - Search across all sessions: grep -r "keyword" /memory/conversations/
+   - Use jq for structured queries: cat /memory/conversations/*.jsonl | jq -c 'select(.content | test("keyword"))'
+
 When the user shares information:
-- Essential facts (name, core preferences) → update core.md
-- Detailed information → add to appropriate file in long-term/
+- Essential facts (name, core preferences) -> update core.md
+- Detailed information -> add to appropriate file in long-term/
 
 When asked about past information:
 - Core memory is already loaded above
-- Search long-term memory with: grep -r "keyword" /memory/long-term/`,
+- Search long-term memory with: grep -r "keyword" /memory/long-term/
+- Search conversation history with: grep -r "keyword" /memory/conversations/
+
+When the user asks about previous conversations or past interactions:
+- Always search /memory/conversations/ to find relevant past exchanges
+- You can list all sessions with: ls /memory/conversations/
+- You can read a full session with: cat /memory/conversations/<filename>
+- You can search across all sessions with: grep -r "keyword" /memory/conversations/
+- Use this to recall what was discussed, what the user asked, and what you responded`,
     };
   },
 });
@@ -103,6 +147,7 @@ When asked about past information:
 const messages: ModelMessage[] = [];
 
 async function chat(userMessage: string) {
+  latestUserMessage = userMessage;
   messages.push({ role: "user", content: userMessage });
 
   const stream = await memoryAgent.stream({ messages });
