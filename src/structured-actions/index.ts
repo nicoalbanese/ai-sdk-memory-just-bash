@@ -1,6 +1,12 @@
 import { ToolLoopAgent, tool } from "ai";
-import { access, appendFile, lstat, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import {
+  access,
+  appendFile,
+  mkdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 
 const MEMORY_DIR = ".memory";
@@ -21,15 +27,20 @@ Use this file for detailed memories and timestamped notes.
 `;
 
 const DEFAULT_CONVERSATIONS = "";
+const MEMORY_FILES = ["core.md", "notes.md", "conversations.jsonl"];
 
 const memoryInputSchema = z.object({
   command: z
     .enum(["view", "create", "update", "search"])
-    .describe("Memory action: view to read, create to write new content, update to change existing content, search to find relevant lines."),
+    .describe(
+      "Memory action: view to read, create to write new content, update to change existing content, search to find relevant lines.",
+    ),
   path: z
     .string()
     .optional()
-    .describe("Memory path under /memories, such as /memories/core.md or /memories/notes.md. Required for view, create, and update."),
+    .describe(
+      "Memory path under /memories, such as /memories/core.md or /memories/notes.md. Required for view, create, and update.",
+    ),
   content: z
     .string()
     .optional()
@@ -37,11 +48,15 @@ const memoryInputSchema = z.object({
   mode: z
     .enum(["append", "overwrite"])
     .optional()
-    .describe("Write mode for update: append adds to existing content, overwrite replaces it. Defaults to overwrite."),
+    .describe(
+      "Write mode for update: append adds to existing content, overwrite replaces it. Defaults to overwrite.",
+    ),
   query: z
     .string()
     .optional()
-    .describe("Search keywords for the search command. Prefer short focused terms."),
+    .describe(
+      "Search keywords for the search command. Prefer short focused terms.",
+    ),
 });
 
 type MemoryInput = z.infer<typeof memoryInputSchema>;
@@ -80,7 +95,9 @@ async function appendConversation(entry: {
 function parsePrompt(argv: string[]): string {
   const prompt = argv.join(" ").trim();
   if (!prompt) {
-    throw new Error("Missing prompt. Usage: bun run src/structured-actions/index.ts <prompt>");
+    throw new Error(
+      "Missing prompt. Usage: bun run src/structured-actions/index.ts <prompt>",
+    );
   }
   return prompt;
 }
@@ -93,54 +110,31 @@ function requireString(value: string | undefined, field: string): string {
 }
 
 function resolveMemoryPath(path: string): string {
-  const trimmed = decodeURIComponent(path.trim());
-  if (trimmed.includes("../") || trimmed.includes("..\\") || trimmed.includes("%2e")) {
-    throw new Error(`Invalid memory path: ${path}`);
-  }
-
-  const relativePath = trimmed
-    .replace(/^\/memories\/?/, "")
-    .replace(/^\/\.memory\/?/, "")
+  const relativePath = decodeURIComponent(path.trim())
+    .replace(/^\/?memories\/?/, "")
+    .replace(/^\/?\.memory\/?/, "")
     .replace(/^\/+/, "");
 
-  const resolvedPath = resolve(MEMORY_ROOT, relativePath);
-  const relativeFromRoot = relative(MEMORY_ROOT, resolvedPath);
-  if (relativeFromRoot.startsWith("..")) {
-    throw new Error(`Invalid memory path: ${path}`);
-  }
-  return resolvedPath;
-}
-
-async function listFiles(path: string): Promise<string[]> {
-  const stats = await lstat(path);
-  if (!stats.isDirectory()) {
-    return [path];
+  if (!MEMORY_FILES.includes(relativePath)) {
+    throw new Error(`Unsupported memory path: ${path}`);
   }
 
-  const entries = await readdir(path, { withFileTypes: true });
-  const nested = await Promise.all(
-    entries
-      .filter((entry) => !entry.name.startsWith("."))
-      .map((entry) => listFiles(join(path, entry.name))),
-  );
-  return nested.flat();
+  return join(MEMORY_ROOT, relativePath);
 }
 
 async function viewMemoryPath(path: string): Promise<string> {
-  const targetPath = resolveMemoryPath(path);
-  const stats = await lstat(targetPath);
-
-  if (!stats.isDirectory()) {
-    return await readFile(targetPath, "utf8");
+  const normalizedPath = decodeURIComponent(path.trim()).replace(/\/+$/, "");
+  if (
+    normalizedPath === "/memories" ||
+    normalizedPath === "/.memory" ||
+    normalizedPath === "memories" ||
+    normalizedPath === ".memory"
+  ) {
+    return MEMORY_FILES.map((file) => `/memories/${file}`).join("\n");
   }
 
-  const entries = await readdir(targetPath, { withFileTypes: true });
-  const normalizedPath = path.endsWith("/") ? path.slice(0, -1) : path;
-  const lines = entries
-    .filter((entry) => !entry.name.startsWith("."))
-    .map((entry) => `${normalizedPath}/${entry.name}${entry.isDirectory() ? "/" : ""}`);
-
-  return lines.length > 0 ? lines.join("\n") : "Directory is empty.";
+  const targetPath = resolveMemoryPath(path);
+  return await readFile(targetPath, "utf8");
 }
 
 async function writeMemoryPath(
@@ -150,7 +144,6 @@ async function writeMemoryPath(
   action: "create" | "update",
 ): Promise<string> {
   const targetPath = resolveMemoryPath(path);
-  await mkdir(dirname(targetPath), { recursive: true });
 
   if (mode === "append") {
     await appendFile(targetPath, content, "utf8");
@@ -163,9 +156,16 @@ async function writeMemoryPath(
 
 async function searchMemoryPath(query: string, path?: string): Promise<string> {
   const normalizedQuery = query.toLowerCase().trim();
-  const queryTerms = normalizedQuery.split(/\s+/).filter((term) => term.length > 0);
-  const targetPath = path ? resolveMemoryPath(path) : MEMORY_ROOT;
-  const files = await listFiles(targetPath);
+  const queryTerms = normalizedQuery
+    .split(/\s+/)
+    .filter((term) => term.length > 0);
+  if (queryTerms.length === 0) {
+    return "No matches found.";
+  }
+
+  const files = path
+    ? [resolveMemoryPath(path)]
+    : MEMORY_FILES.map((file) => join(MEMORY_ROOT, file));
   const matches: string[] = [];
 
   for (const filePath of files) {
@@ -173,10 +173,7 @@ async function searchMemoryPath(query: string, path?: string): Promise<string> {
     const lines = content.split("\n");
     for (const [index, line] of lines.entries()) {
       const normalizedLine = line.toLowerCase();
-      const hasMatch =
-        queryTerms.length === 0
-          ? false
-          : queryTerms.some((term) => normalizedLine.includes(term));
+      const hasMatch = queryTerms.some((term) => normalizedLine.includes(term));
 
       if (hasMatch) {
         matches.push(`${relative(MEMORY_ROOT, filePath)}:${index + 1}:${line}`);
@@ -206,7 +203,10 @@ async function runMemoryCommand(input: MemoryInput): Promise<string> {
         "update",
       );
     case "search":
-      return await searchMemoryPath(requireString(input.query, "query"), input.path);
+      return await searchMemoryPath(
+        requireString(input.query, "query"),
+        input.path,
+      );
   }
 }
 
@@ -230,7 +230,8 @@ Simple memory rules:
       const output = await runMemoryCommand(input);
       return { output };
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown memory error";
+      const message =
+        error instanceof Error ? error.message : "Unknown memory error";
       return { output: `Memory action failed: ${message}` };
     }
   },
@@ -272,10 +273,8 @@ const result = await memoryAgent.generate({
       return;
     }
 
-    const callNames = toolCalls.map((call) => call.toolName).join(", ");
-    const callSummary = callNames ? ` calls=${callNames}` : "";
     console.log(
-      `${TOOL_COLOR}[step:finish toolCalls=${callCount} toolResults=${resultCount}${callSummary}]${RESET_COLOR}`,
+      `${TOOL_COLOR}[step:finish toolCalls=${callCount} toolResults=${resultCount}]${RESET_COLOR}`,
     );
   },
 });
