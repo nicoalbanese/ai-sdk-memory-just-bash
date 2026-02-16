@@ -67,14 +67,14 @@ The memory layout is a `.memory` directory with three files, each mapping to one
 
 To follow this guide, you need the following:
 
-1. **AI SDK v6** with `ToolLoopAgent` and `tool`
+1. **AI SDK** with `ToolLoopAgent` and `tool`
 2. **Zod v4** for tool input schemas
 3. **Optional for Route B (bash-backed)**: **[just-bash](https://github.com/nichochar/just-bash)** for command execution and AST parsing
 
 Install dependencies for both routes:
 
 ```bash
-bun add ai @ai-sdk/anthropic just-bash zod
+bun add ai just-bash zod
 ```
 
 If you only use Route A (structured actions), you can skip `just-bash`.
