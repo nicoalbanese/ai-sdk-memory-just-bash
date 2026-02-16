@@ -1,6 +1,12 @@
 import { ToolLoopAgent, tool } from "ai";
 import { Bash, ReadWriteFs } from "just-bash";
-import { access, appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  access,
+  appendFile,
+  mkdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 
@@ -9,7 +15,6 @@ const MEMORY_ROOT = resolve(process.cwd(), MEMORY_DIR);
 const CORE_MEMORY_PATH = join(MEMORY_ROOT, "core.md");
 const NOTES_PATH = join(MEMORY_ROOT, "notes.md");
 const CONVERSATIONS_PATH = join(MEMORY_ROOT, "conversations.jsonl");
-const WORKSPACE_DIR = join(MEMORY_ROOT, "workspace");
 
 const DEFAULT_CORE_MEMORY = `# Core Memory
 - Keep this short.
@@ -21,6 +26,8 @@ Use this file for detailed memories and timestamped notes.
 `;
 
 const DEFAULT_CONVERSATIONS = "";
+const TOOL_COLOR = "\x1b[90m";
+const RESET_COLOR = "\x1b[0m";
 
 async function ensureFile(path: string, content: string): Promise<void> {
   try {
@@ -32,7 +39,6 @@ async function ensureFile(path: string, content: string): Promise<void> {
 
 async function ensureMemoryFilesystem(): Promise<void> {
   await mkdir(MEMORY_ROOT, { recursive: true });
-  await mkdir(WORKSPACE_DIR, { recursive: true });
   await ensureFile(CORE_MEMORY_PATH, DEFAULT_CORE_MEMORY);
   await ensureFile(NOTES_PATH, DEFAULT_NOTES);
   await ensureFile(CONVERSATIONS_PATH, DEFAULT_CONVERSATIONS);
@@ -77,20 +83,24 @@ Inside the tool, use paths under /.memory:
 - /.memory/core.md for key facts that should be reused later
 - /.memory/notes.md for detailed notes
 - /.memory/conversations.jsonl for full turn history
-- /.memory/workspace for scratch files and experiments
 
 Rules:
 - Store durable memories in /.memory
 - Keep /.memory/core.md short and focused
 - Prefer append-friendly notes in /.memory/notes.md for details
 - Store full conversation turns in /.memory/conversations.jsonl
+- If the user asks about prior conversations, past decisions, or whether something was discussed before, search /.memory/conversations.jsonl for relevant keywords first
+- Use >> to append, > to overwrite, and perl -pi -e for in-place replacements when editing files
 - Use grep, cat, ls, mkdir, and echo to read and write memory
 
 Examples:
 - cat /.memory/core.md
 - echo "- User prefers concise answers" >> /.memory/core.md
+- echo "# Core Memory" > /.memory/core.md
+- perl -pi -e 's/concise answers/concise, direct answers/g' /.memory/core.md
 - grep -n "project" /.memory/notes.md
 - echo "2026-02-16: user started a Rust CLI" >> /.memory/notes.md
+- grep -niE "pricing|budget|deadline|oauth" /.memory/conversations.jsonl
 - grep -n "budget" /.memory/conversations.jsonl
 - tail -n 40 /.memory/conversations.jsonl | jq -c '.role + ": " + .content'`,
   inputSchema: z.object({
@@ -130,6 +140,18 @@ await appendConversation({
 });
 
 const result = await memoryAgent.generate({ prompt });
+
+for (const toolCall of result.steps.flatMap((s) => s.toolCalls)) {
+  if (toolCall.dynamic) continue;
+  if (toolCall.toolName !== "memory") continue;
+  if (toolCall.input.command) {
+    console.log(
+      `${TOOL_COLOR}[memory: ${toolCall.input.command}]${RESET_COLOR}`,
+    );
+  } else {
+    console.log(`${TOOL_COLOR}[memory]${RESET_COLOR}`);
+  }
+}
 
 await appendConversation({
   role: "assistant",

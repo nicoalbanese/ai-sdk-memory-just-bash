@@ -10,7 +10,6 @@ Inside that directory:
 
 - `core.md` for short, high-value memory
 - `notes.md` for detailed notes
-- `workspace/` for scratch files
 
 ## Install
 
