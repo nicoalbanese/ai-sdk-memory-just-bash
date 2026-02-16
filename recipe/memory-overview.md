@@ -19,11 +19,11 @@ There are three ways to add memory to an agent with the AI SDK, each with differ
 
 ## Provider-Defined Tools
 
-Some model providers ship their own memory tools. The provider defines the protocol (what commands the model sends, how they are structured), and you implement the storage backend. The model knows how to use the tool well because it was trained for it.
+[Provider-defined tools](/docs/foundations/tools#types-of-tools) are tools where the provider specifies the tool's `inputSchema` and `description`, but you provide the `execute` function. The model has been specifically trained to use these tools, which can result in better performance compared to custom tools.
 
 ### Anthropic Memory Tool
 
-The [Anthropic Memory Tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool) gives Claude a structured interface for managing a `/memories` directory. Claude automatically reads its memory before starting tasks, creates and updates files as it works, and references them in future conversations.
+The [Anthropic Memory Tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool) gives Claude a structured interface for managing a `/memories` directory. Claude has been trained to reads its memory before starting tasks, creates and updates files as it works, and references them in future conversations.
 
 ```ts
 import { anthropic } from "@ai-sdk/anthropic";
@@ -51,13 +51,11 @@ const result = await agent.generate({
 
 The tool receives structured commands (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`), each with a `path` scoped to `/memories`. Your `execute` function maps these to your storage backend -- the filesystem, a database, or any other persistence layer.
 
-**Supported models**: Claude Opus 4.6, Opus 4.5, Opus 4.1, Opus 4, Sonnet 4.5, Sonnet 4, Haiku 4.5.
-
 **When to use this**: you want memory with minimal implementation effort and are already using Anthropic models. The tradeoff is provider lock-in -- this tool only works with Claude.
 
 ## Memory Providers
 
-Another approach is to use a provider that has memory built in. These community providers wrap an external memory service and expose it through the AI SDK's standard `generateText` / `streamText` interface. Memory storage, retrieval, and injection happen transparently -- you do not define any tools yourself.
+Another approach is to use a provider that has memory built in. These providers wrap an external memory service and expose it through the AI SDK's standard `generateText` / `streamText` interface. Memory storage, retrieval, and injection happen transparently -- you do not define any tools yourself.
 
 ### Letta
 
