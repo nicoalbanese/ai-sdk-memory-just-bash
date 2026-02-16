@@ -5,18 +5,18 @@ Memory is saving the right information at the right time and in the right place,
 
 ## The Storage Primitive: The Filesystem
 
-The question is where to store memories. Filesystems are a natural fit for several reasons:
+The question is where to store memories. Files organized in a filesystem-like structure are a natural fit:
 
-- **Persistence**: files survive across process restarts and conversations
+- **Persistence**: files are easy to persist across process restarts and conversations
 - **Speed**: reading and writing files is fast, even at scale
 - **Familiarity**: language models are deeply familiar with files and paths from their training data
-- **Hierarchy**: the directory structure of a filesystem can be leveraged to create deep and organized memory banks, grouping memories by topic, time, or type
+- **Hierarchy**: a directory structure can be leveraged to create deep and organized memory banks, grouping memories by topic, time, or type
 
-So the first primitive is the filesystem. But how does the model interact with it?
+The key insight is that "filesystem" here is an abstraction. The backing store does not matter -- it could be a real sandboxed filesystem, an in-memory virtual filesystem, or a simulated shim over Postgres. What matters is the concept: files organized in a hierarchical structure, and an interface that can manipulate, search, read, and edit those files. That is the primitive.
 
 ## The Interface: A Memory Tool
 
-You give the model a tool and a set of instructions for when and how to use it. There are two approaches to building this tool:
+So you have files. Now the model needs to interact with them. You do this by giving the model a tool, along with instructions for when and how to use it. There are two approaches:
 
 ### Structured Actions Tool
 
@@ -48,7 +48,9 @@ Not all memories are equal. They differ in how they are stored, how often they a
 
 ## What We Will Build
 
-The implementation in this recipe is a simplified demonstration of these concepts. It uses a `.memory` directory with three files, each mapping to one of the memory types above, and a bash-backed memory tool with AST-level command validation for safety:
+The implementation in this recipe is a simplified demonstration of these concepts. For the filesystem layer, we will use [just-bash](https://github.com/vercel-labs/just-bash) -- a sandboxed bash interpreter with a virtual filesystem and a built-in AST parser. It gives us both the filesystem abstraction and a bash interface in a single package, with the AST parser enabling command validation for safety.
+
+The memory layout is a `.memory` directory with three files, each mapping to one of the memory types above:
 
 ```
 .memory/
