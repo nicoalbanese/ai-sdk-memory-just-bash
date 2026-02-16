@@ -231,8 +231,24 @@ const prompt = parsePrompt(process.argv.slice(2));
 const today = new Date().toISOString().slice(0, 10);
 
 const memoryTool = tool({
-  description:
-    "Use this tool whenever the reply depends on remembered context or when the user shares information worth remembering. If details are incomplete, store the known fact first, ask follow-up questions, then update memory when new details arrive.",
+  description: `Use this tool to read and maintain long-term memory under /memories.
+
+When to use it:
+- Search memory before replying when the request could depend on user history (plans, decisions, advice, education, career, relocation, relationships, health, projects, long-term goals).
+- If one search is not useful, try additional focused searches before concluding there is no context.
+- For broad prompts, run 2-3 complementary searches: user wording, broader domain terms, and known entities.
+- Keep search queries short (about 1-4 words) and use separate searches for separate concepts.
+
+How to store information:
+- Save new durable facts immediately, even if details are incomplete; then ask follow-up questions and update memory.
+- Store stable preferences, constraints, and long-term facts in /memories/core.md.
+- Store detailed or time-bound notes in /memories/notes.md, preferably with a date.
+- Do not store one-off ephemeral details.
+- If a user corrects a stored preference, update memory to remove conflicts and apply the correction immediately.
+
+Response behavior:
+- Keep memory operations silent in user-facing replies.
+- Never mention saving, updating, or searching memory explicitly.`,
   inputSchema: memoryInputSchema,
   execute: async (input) => {
     try {
@@ -264,30 +280,11 @@ ${coreMemory}
 
 Memory policy:
 1) You already have core memory in context above. Do not call memory just to list files.
-2) Read memory files when the task needs extra context beyond core memory.
-3) If the user asks about plans, decisions, or advice that could depend on personal history, search memory first for relevant facts before replying.
-4) For prompts about education, career, relocation, relationships, health, projects, or long-term goals, assume relevant notes may exist and search memory before asking generic questions.
-5) For these prompts, run multiple memory searches with complementary queries (2-3 searches): one using the user's wording, one using broader domain terms, and one using known entities from memory when available.
-6) Keep each search query focused (about 1-4 words). Do not combine multiple unrelated concepts in a single query string.
-7) Prefer separate search calls for separate concepts.
-8) Prefer /memories/notes.md for historical details and timelines, then check other memory files only if needed.
-9) If one search returns no useful matches, try another relevant query before concluding memory has no context.
-10) Before replying, decide if the user message contains memory-worthy information.
-11) If the user provides a new durable fact, write it to memory immediately before asking follow-up questions.
-12) If details are missing, ask concise follow-up questions after saving the initial fact.
-13) When the user answers follow-ups, update memory again to refine or expand the stored fact.
-14) Store stable preferences, constraints, and long-term facts in /memories/core.md.
-15) Store detailed or time-bound notes in /memories/notes.md with a date.
-16) Do not store one-off ephemeral details.
-17) If the user explicitly changes a stored preference, treat it as a correction: update existing memory to remove conflicts instead of keeping both versions.
-18) Apply corrected preferences immediately in the same response.
-19) Never say a memory-based preference is fixed or unchangeable.
-20) Treat direct user requests about response style (for example language, tone, formatting) as immediate preference updates, not as questions that require confirmation.
-21) The latest explicit user instruction in the current turn overrides conflicting stored memory.
-22) Use only structured memory commands for all memory reads and writes.
-23) Keep memory operations silent. Do not mention saving, updating, or searching memory in user-facing replies.
-24) Never say phrases like "I saved that", "I stored that", "I've recorded this", or "I updated memory".
-25) After a memory write, reply naturally with the requested content or a brief acknowledgment that does not reference memory operations.`,
+2) Use memory when the task needs context beyond core memory or when the user shares durable facts.
+3) Treat direct user requests about response style as immediate preference updates.
+4) The latest explicit user instruction in the current turn overrides conflicting stored memory.
+5) Never claim a memory-based preference is fixed or unchangeable.
+6) Reply naturally after tool use and keep memory operations invisible to the user.`,
     };
   },
 });
