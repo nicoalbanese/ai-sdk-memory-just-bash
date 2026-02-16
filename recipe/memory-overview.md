@@ -1,15 +1,15 @@
 ---
 title: Memory
-description: Learn how to add persistent memory to your agent using provider-defined tools, memory providers, or a custom tool.
+description: Add persistent memory to your agent using provider-defined tools, memory providers, or a custom tool.
 ---
 
 # Memory
 
-Memory lets an agent save information and recall it later. Without memory, every conversation starts from zero. With memory, an agent builds context over time, recalls previous interactions, and adapts to the user.
+Memory lets your agent save information and recall it later. Without memory, every conversation starts from zero. With memory, your agent builds context over time, recalls previous interactions, and adapts to the user.
 
 ## Three Approaches
 
-There are three ways to add memory to an agent with the AI SDK, each with different tradeoffs:
+You can add memory to your agent with the AI SDK in three ways, each with different tradeoffs:
 
 | Approach                                          | Effort | Flexibility | Provider Lock-in |
 | ------------------------------------------------- | ------ | ----------- | ---------------- |
@@ -19,11 +19,11 @@ There are three ways to add memory to an agent with the AI SDK, each with differ
 
 ## Provider-Defined Tools
 
-[Provider-defined tools](/docs/foundations/tools#types-of-tools) are tools where the provider specifies the tool's `inputSchema` and `description`, but you provide the `execute` function. The model has been specifically trained to use these tools, which can result in better performance compared to custom tools.
+[Provider-defined tools](/docs/foundations/tools#types-of-tools) are tools where the provider specifies the tool's `inputSchema` and `description`, but you provide the `execute` function. The model has been trained to use these tools, which can result in better performance compared to custom tools.
 
 ### Anthropic Memory Tool
 
-The [Anthropic Memory Tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool) gives Claude a structured interface for managing a `/memories` directory. Claude has been trained to reads its memory before starting tasks, creates and updates files as it works, and references them in future conversations.
+The [Anthropic Memory Tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/memory-tool) gives Claude a structured interface for managing a `/memories` directory. Claude reads its memory before starting tasks, creates and updates files as it works, and references them in future conversations.
 
 ```ts
 import { anthropic } from "@ai-sdk/anthropic";
@@ -51,15 +51,15 @@ const result = await agent.generate({
 
 The tool receives structured commands (`view`, `create`, `str_replace`, `insert`, `delete`, `rename`), each with a `path` scoped to `/memories`. Your `execute` function maps these to your storage backend (the filesystem, a database, or any other persistence layer).
 
-**When to use this**: you want memory with minimal implementation effort and are already using Anthropic models. The tradeoff is provider lock-in since this tool only works with Claude.
+**When to use this**: you want memory with minimal implementation effort and are already using Anthropic models. The tradeoff is provider lock-in, since this tool only works with Claude.
 
 ## Memory Providers
 
-Another approach is to use a provider that has memory built in. These providers wrap an external memory service and expose it through the AI SDK's standard interface. Memory storage, retrieval, and injection happen transparently. You do not define any tools yourself.
+Another approach is to use a provider that has memory built in. These providers wrap an external memory service and expose it through the AI SDK's standard interface. Memory storage, retrieval, and injection happen transparently, and you do not define any tools yourself.
 
 ### Letta
 
-[Letta](https://letta.com) provides agents with persistent long-term memory. You create an agent on Letta's platform (cloud or self-hosted), configure its memory there, and use the AI SDK provider to interact with it. Memory management (core memory, archival memory, recall) is handled by Letta's agent runtime.
+[Letta](https://letta.com) provides agents with persistent long-term memory. You create an agent on Letta's platform (cloud or self-hosted), configure its memory there, and use the AI SDK provider to interact with it. Letta's agent runtime handles memory management (core memory, archival memory, recall).
 
 ```ts
 import { lettaCloud } from "@letta-ai/vercel-ai-sdk-provider";
@@ -148,15 +148,15 @@ pnpm add @mem0/vercel-ai-provider
 
 See the [Mem0 provider documentation](/providers/community-providers/mem0) for full setup and configuration.
 
-**When to use memory providers**: These providers are a good fit when you want memory without building any storage infrastructure. The tradeoff is that memory behavior is controlled by the provider, so you have less visibility into what gets stored and how it is retrieved. You also take on a dependency on an external service.
+**When to use memory providers**: these providers are a good fit when you want memory without building any storage infrastructure. The tradeoff is that the provider controls memory behavior, so you have less visibility into what gets stored and how it is retrieved. You also take on a dependency on an external service.
 
 ## Custom Tool
 
-The most flexible approach is to build your own memory tool from scratch. You control the storage format, the interface, and the retrieval logic. This requires the most upfront work but gives you full ownership of how memory works, with no provider lock-in and no external dependencies.
+Building your own memory tool from scratch is the most flexible approach. You control the storage format, the interface, and the retrieval logic. This requires the most upfront work but gives you full ownership of how memory works, with no provider lock-in and no external dependencies.
 
 There are two common patterns:
 
-- **Structured actions**: define explicit operations (`view`, `create`, `update`, `search`) and handle structured input yourself. Safe by design since you control every operation.
-- **Bash-backed**: give the model a sandboxed bash environment to compose shell commands (`cat`, `grep`, `sed`, `echo`) for flexible memory access. More powerful but requires command validation for safety.
+- **Structured actions**: you define explicit operations (`view`, `create`, `update`, `search`) and handle structured input yourself. Safe by design since you control every operation.
+- **Bash-backed**: you give the model a sandboxed bash environment to compose shell commands (`cat`, `grep`, `sed`, `echo`) for flexible memory access. More powerful but requires command validation for safety.
 
 For a full walkthrough of implementing a custom memory tool with a bash-backed interface, AST-based command validation, and filesystem persistence, see the **[Build a Custom Memory Tool](/recipes/memory)** recipe.

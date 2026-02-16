@@ -5,22 +5,22 @@ description: Build a bash-backed memory tool with filesystem persistence, AST-ba
 
 # Build a Custom Memory Tool
 
-Memory is saving the right information at the right time and in the right place, then injecting it back into the conversation when it matters. An agent without memory treats every conversation as its first. An agent with memory builds context over time, recalls previous interactions, and adapts to the user.
+Memory means saving the right information at the right time, in the right place, and injecting it back into the conversation when it matters. Without memory, your agent treats every conversation as its first. With memory, your agent builds context over time, recalls previous interactions, and adapts to the user.
 
 ## The Storage Primitive: The Filesystem
 
-The question is where to store memories. Files organized in a filesystem-like structure are a natural fit:
+Where should you store memories? Files organized in a filesystem-like structure are a natural fit:
 
-- **Persistence**: files are easy to persist across process restarts and conversations
+- **Persistence**: you can persist files across process restarts and conversations
 - **Speed**: reading and writing files is fast, even at scale
-- **Familiarity**: language models are deeply familiar with files and paths from their training data
-- **Hierarchy**: a directory structure can be leveraged to create deep and organized memory banks, grouping memories by topic, time, or type
+- **Familiarity**: language models understand files and paths from their training data
+- **Hierarchy**: you can use a directory structure to create deep and organized memory banks, grouping memories by topic, time, or type
 
-The key insight is that "filesystem" here is an abstraction. The backing store does not matter. It could be a real sandboxed filesystem, an in-memory virtual filesystem, or a simulated shim over Postgres. What matters is the concept: files organized in a hierarchical structure, and an interface that can manipulate, search, read, and edit those files. That is the primitive.
+The key insight is that "filesystem" here is an abstraction. The backing store does not matter. You could use a real sandboxed filesystem, an in-memory virtual filesystem, or a shim over Postgres. What matters is the concept: files organized in a hierarchical structure, and an interface that can manipulate, search, read, and edit those files. That is the primitive.
 
 ## The Interface: A Memory Tool
 
-So you have files. Now the model needs to interact with them. You do this by giving the model a tool, along with instructions for when and how to use it. There are two approaches:
+You have files. Now the model needs to interact with them. You give the model a tool, along with instructions for when and how to use it. There are two approaches:
 
 ### Structured Actions Tool
 
@@ -36,23 +36,23 @@ Define explicit actions the model can take (`view`, `create`, `update`, `search`
 }
 ```
 
-This is safe by design since you control every operation that runs. But it requires significant upfront implementation and limits the model to only the actions you have built.
+This is safe by design since you control every operation that runs. However, it requires more upfront implementation and limits the model to only the actions you have built.
 
 ### Bash-Backed Tool
 
-The alternative is to back the memory tool with bash. Models are remarkably proficient at composing shell commands, which lets them craft flexible queries to access exactly what they need: `cat` a file, `grep` for patterns, pipe commands together, or perform in-place edits with `sed`. This is the more powerful approach, but it requires careful work to build an approval system that prevents prompt injection and blocks dangerous commands.
+The alternative is to back the memory tool with bash. Models are proficient at composing shell commands, which lets them craft flexible queries to access what they need: `cat` a file, `grep` for patterns, pipe commands together, or perform in-place edits with `sed`. This is the more powerful approach, but it requires careful work to build an approval system that prevents prompt injection and blocks dangerous commands.
 
 ## Types of Memory
 
-Not all memories are equal. They differ in how they are stored, how often they are accessed, and when they are surfaced:
+Not all memories are equal. They differ in how you store them, how often the model accesses them, and when they surface:
 
-- **Core Memory**: information that should be included in every single turn. This can range from the user's name to instructions for where to find other memories. Core memory is injected directly into the system prompt, so the model always has it without needing a tool call.
-- **Archival Memory**: a notes folder or file where the model stores detailed knowledge. Think of it as the model's notebook: facts, summaries, and observations it writes down for later. The model reads and writes archival memory on demand through the memory tool.
+- **Core Memory**: information included in every turn. This can range from the user's name to instructions for where to find other memories. You inject core memory directly into the system prompt, so the model always has it without needing a tool call.
+- **Archival Memory**: a notes folder or file where the model stores detailed knowledge. Think of it as the model's notebook, where it writes down facts, summaries, and observations for later. The model reads and writes archival memory on demand through the memory tool.
 - **Recall Memory**: the conversations themselves. By persisting full turn-by-turn history, the model can search previous interactions to surface relevant context from past discussions.
 
 ## What We Will Build
 
-The implementation in this recipe is a simplified demonstration of these concepts. For the bash layer, we will use [just-bash](https://github.com/vercel-labs/just-bash), a JavaScript-based bash interpreter with pluggable filesystem support and a built-in AST parser. It gives us a bash interface without spawning a real shell process, and the AST parser enables command validation for safety. For the filesystem, we will use its `ReadWriteFs` adapter, which reads and writes directly to a real directory on disk.
+This recipe is a simplified demonstration of these concepts. For the bash layer, you use [just-bash](https://github.com/vercel-labs/just-bash), a JavaScript-based bash interpreter with pluggable filesystem support and a built-in AST parser. It gives you a bash interface without spawning a real shell process, and the AST parser enables command validation for safety. For the filesystem, you use its `ReadWriteFs` adapter, which reads and writes directly to a real directory on disk.
 
 The memory layout is a `.memory` directory with three files, each mapping to one of the memory types above:
 
@@ -65,7 +65,7 @@ The memory layout is a `.memory` directory with three files, each mapping to one
 
 ## Prerequisites
 
-To follow this guide, you need:
+To follow this guide, you need the following:
 
 1. **AI SDK v6** with `ToolLoopAgent` and `tool`
 2. **[just-bash](https://github.com/nichochar/just-bash)**: A JavaScript-based bash interpreter with pluggable filesystem support and a built-in AST parser (used for both execution and command validation)
@@ -81,15 +81,15 @@ bun add ai @ai-sdk/anthropic just-bash zod
 
 Before building the agent, you need three pieces of infrastructure. These are implementation-specific (full code is in the [Appendix](#appendix-implementation-details) below), but the concepts are universal:
 
-1. **Bootstrap the filesystem.** On startup, ensure the memory directory and its files exist with sensible defaults. This is a one-time setup step: create the directory if missing, seed each file with starter content if it does not already exist, and add the memory directory to `.gitignore` to keep it local and private.
+1. **Bootstrap the filesystem.** On startup, ensure the memory directory and its files exist with reasonable defaults. This is a one-time setup step: create the directory if missing, seed each file with starter content if it does not already exist, and add the memory directory to `.gitignore` to keep it local and private.
 
-2. **Helper functions for core memory and conversation logging.** You need a way to read core memory (so you can inject it into the system prompt) and a way to append conversation entries. Conversations are stored as JSONL (one JSON object per line), which makes them easy to `grep` for keywords and pipe through `jq` for formatting.
+2. **Helper functions for core memory and conversation logging.** You need a way to read core memory (so you can inject it into the system prompt) and a way to append conversation entries. Conversations are stored as JSONL (one JSON object per line), which makes them straightforward to `grep` for keywords and pipe through `jq` for formatting.
 
-3. **Command validation (for the bash-backed approach).** If you give the model a bash tool, you must validate commands before execution. Users can craft prompts that trick the model into running harmful commands, and preventing this is non-negotiable. The recommended approach is AST-based validation: parse the command into a syntax tree, walk every node (including pipelines, subshells, loops, and conditionals), and reject anything not in your allowlist. This is significantly more robust than string matching or regex. See the [Appendix](#appendix-command-guard) for a full implementation using the `just-bash` AST parser.
+3. **Command validation (for the bash-backed approach).** If you give the model a bash tool, you must validate commands before execution. Users can craft prompts that trick the model into running harmful commands, so you need to guard against this. The recommended approach is AST-based validation: parse the command into a syntax tree, walk every node (including pipelines, subshells, loops, and conditionals), and reject anything not in your allowlist. This is more robust than string matching or regex. See the [Appendix](#appendix-command-guard) for a full implementation using the `just-bash` AST parser.
 
 ## Step 1: Define the Memory Tool
 
-Create a single tool that gives the model bash access scoped to memory operations. The tool description is important: it teaches the model which files exist, what commands to use, and provides concrete examples:
+Create a single tool that gives the model bash access scoped to memory operations. The tool description matters because it teaches the model which files exist, what commands to use, and provides concrete examples:
 
 ```ts
 import { tool } from "ai";
@@ -152,7 +152,7 @@ Examples:
 
 `ReadWriteFs` reads and writes directly to the real filesystem, rooted at `process.cwd()`. Paths inside the bash interpreter map directly to disk: `/.memory/core.md` resolves to `<project-root>/.memory/core.md`.
 
-The safety pipeline has two layers: the AST-based command guard rejects unapproved commands before they reach the interpreter, and `just-bash` itself is a JavaScript-based bash implementation (no real shell process is spawned). Note that while the bash interpreter runs in JavaScript, the filesystem is real and commands read and write actual files on disk. This is why the command guard is critical.
+The safety pipeline has two layers: the AST-based command guard rejects unapproved commands before they reach the interpreter, and `just-bash` itself is a JavaScript-based bash implementation (it does not spawn a real shell process). While the bash interpreter runs in JavaScript, the filesystem is real and commands read and write actual files on disk. This is why the command guard is critical.
 
 ## Step 2: Create the Agent
 
@@ -232,11 +232,11 @@ A typical interaction looks like this:
 
 ## Appendix: Implementation Details
 
-The code below is the reference implementation for the infrastructure described in [Implementation Requirements](#implementation-requirements). It uses Node.js filesystem APIs and a Bun entrypoint, but the patterns are portable to any runtime.
+The code below is the reference implementation for the infrastructure described in [Implementation Requirements](#implementation-requirements). It uses Node.js filesystem APIs and a Bun entrypoint, but you can port the patterns to any runtime.
 
 ### Appendix: Filesystem Bootstrap {#appendix-filesystem-bootstrap}
 
-Define the memory directory structure and bootstrap it on startup. Each file gets sensible defaults if it does not already exist:
+Define the memory directory structure and bootstrap it on startup. Each file gets reasonable defaults if it does not already exist:
 
 ```ts
 import {
@@ -305,7 +305,7 @@ async function appendConversation(entry: {
 
 ### Appendix: Command Guard {#appendix-command-guard}
 
-The AST-based command guard walks every node in the parsed command (including pipelines, subshells, loops, and conditionals) and rejects anything not in the allowlist. This is significantly more robust than string matching or regex. If a command name is dynamically constructed (e.g., via variable expansion), `extractLiteralWord` returns `null` and the command is not added to the allowlist check. Since `just-bash` is a JavaScript-based interpreter (not a real shell), dynamically constructed commands that bypass the allowlist check will fail to resolve to real binaries, which is an acceptable tradeoff.
+The AST-based command guard walks every node in the parsed command (including pipelines, subshells, loops, and conditionals) and rejects anything not in the allowlist. This is more robust than string matching or regex. If a command name is dynamically constructed (e.g., via variable expansion), `extractLiteralWord` returns `null` and the guard skips the allowlist check for that command. Since `just-bash` is a JavaScript-based interpreter (not a real shell), dynamically constructed commands that bypass the allowlist check fail to resolve to real binaries. This is an acceptable tradeoff.
 
 ```ts
 import {
