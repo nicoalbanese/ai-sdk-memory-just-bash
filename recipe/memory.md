@@ -1,24 +1,61 @@
 
 # Add Memory to Your Agent
 
-In this guide, you will learn how to give your agent persistent memory that survives across conversations. The approach uses the filesystem to store different types of memories and bash as the interface layer, giving the model flexibility to read, write, search, and update its own memory.
+Memory is saving the right information at the right time and in the right place, then injecting it back into the conversation when it matters. That is the entire concept. An agent without memory treats every conversation as its first. An agent with memory builds context over time, recalls previous interactions, and adapts to the user.
+
+## The Storage Primitive: The Filesystem
+
+The question is where to store memories. Filesystems are a natural fit for several reasons:
+
+- **Persistence**: files survive across process restarts and conversations
+- **Speed**: reading and writing files is fast, even at scale
+- **Familiarity**: language models are deeply familiar with files and paths from their training data
+- **Hierarchy**: the directory structure of a filesystem can be leveraged to create deep and organized memory banks, grouping memories by topic, time, or type
+
+So the first primitive is the filesystem. But how does the model interact with it?
+
+## The Interface: A Memory Tool
+
+You give the model a tool and a set of instructions for when and how to use it. There are two approaches to building this tool:
+
+### Structured Actions Tool
+
+Define explicit actions the model can take (`view`, `create`, `update`, `search`) and have the model generate structured input that you handle yourself:
+
+```json
+{
+  "name": "memory",
+  "input": {
+    "command": "view",
+    "path": "/memories/customer_service_guidelines.xml"
+  }
+}
+```
+
+This is safe by design since you control every operation that runs. But it requires significant upfront implementation and limits the model to only the actions you have built.
+
+### Bash-Backed Tool
+
+The alternative is to back the memory tool with bash. Models are remarkably proficient at composing shell commands, which lets them craft flexible queries to access exactly what they need: `cat` a file, `grep` for patterns, pipe commands together, or perform in-place edits with `sed`. This is the more powerful approach, but it requires careful work to build an approval system that prevents prompt injection and blocks dangerous commands.
+
+## Types of Memory
+
+Not all memories are equal. They differ in how they are stored, how often they are accessed, and when they are surfaced:
+
+- **Core Memory**: information that should be included in every single turn. This can range from the user's name to instructions for where to find other memories. Core memory is injected directly into the system prompt, so the model always has it without needing a tool call.
+- **Archival Memory**: a notes folder or file where the model stores detailed knowledge. Think of it as the model's notebook -- facts, summaries, and observations it writes down for later. The model reads and writes archival memory on demand through the memory tool.
+- **Recall Memory**: the conversations themselves. By persisting full turn-by-turn history, the model can search previous interactions to surface relevant context from past discussions.
+
+## What We Will Build
+
+The implementation in this recipe is a simplified demonstration of these concepts. It uses a `.memory` directory with three files, each mapping to one of the memory types above, and a bash-backed memory tool with AST-level command validation for safety:
 
 ```
 .memory/
-├── core.md               # High-value facts, injected every turn
-├── notes.md              # Timestamped detailed notes
-└── conversations.jsonl   # Full turn-by-turn history (JSONL)
+├── core.md               # Core memory, injected every turn
+├── notes.md              # Archival memory, timestamped notes
+└── conversations.jsonl   # Recall memory, full turn history (JSONL)
 ```
-
-## How Memory Works
-
-The memory system uses **three files**, each with a distinct role:
-
-1. **Core memory** (`core.md`): Short, stable facts about the user (name, preferences, key context). This file is read and injected into the system prompt on every interaction, so the model always has access without a tool call.
-2. **Notes** (`notes.md`): Longer, timestamped notes for details that do not belong in core memory. The model reads and writes these on demand via the memory tool.
-3. **Conversations** (`conversations.jsonl`): Every user and assistant message is appended as a JSON line. The model can search this file with `grep` to recall prior discussions.
-
-The model interacts with all three files through a single bash tool. Bash is a natural fit because models are already proficient at writing shell commands, and it gives them a high degree of flexibility: they can `cat` a file, `grep` for patterns, `echo` to append, `sed` or `perl` for in-place edits, and pipe commands together.
 
 ## Prerequisites
 
@@ -352,28 +389,6 @@ A typical interaction looks like this:
 3. The tool executes the command and returns the result
 4. The model responds: "Got it, I've saved that your favorite editor is Neovim."
 5. On the next run, `prepareCall` reads `core.md` and the fact appears in the system prompt
-
-## Alternative Approach: Dedicated Memory Tool
-
-Instead of giving the model raw bash access, you can create a structured memory tool where the model describes an action (`view`, `create`, `update`, `delete`) and you build the filesystem commands yourself:
-
-```ts
-const structuredMemoryTool = tool({
-  description: "Manage persistent memory",
-  inputSchema: z.object({
-    action: z.enum(["view", "create", "update", "search"]),
-    file: z.enum(["core", "notes", "conversations"]),
-    content: z.string().optional(),
-    query: z.string().optional(),
-  }),
-  execute: async ({ action, file, content, query }) => {
-    // Map actions to filesystem operations
-    // You control every command that runs
-  },
-});
-```
-
-This approach is safer by design (no command injection surface) but less flexible. The model cannot compose ad-hoc queries like `grep -niE "pricing|budget" conversations.jsonl | tail -n 5`. The bash approach trades a bit of safety surface (mitigated by the AST guard) for significantly more expressive power.
 
 ## Learn More
 
