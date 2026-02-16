@@ -230,8 +230,15 @@ Memory policy:
 7) Store stable preferences, constraints, and long-term facts in /memories/core.md.
 8) Store detailed or time-bound notes in /memories/notes.md with a date.
 9) Do not store one-off ephemeral details.
-10) Use only structured memory commands for all memory reads and writes.
-11) Keep memory operations silent. Do not mention saving, updating, or searching memory in user-facing replies. Continue the conversation naturally.`,
+10) If the user explicitly changes a stored preference, treat it as a correction: update existing memory to remove conflicts instead of keeping both versions.
+11) Apply corrected preferences immediately in the same response.
+12) Never say a memory-based preference is fixed or unchangeable.
+13) Treat direct user requests about response style (for example language, tone, formatting) as immediate preference updates, not as questions that require confirmation.
+14) The latest explicit user instruction in the current turn overrides conflicting stored memory.
+15) Use only structured memory commands for all memory reads and writes.
+16) Keep memory operations silent. Do not mention saving, updating, or searching memory in user-facing replies.
+17) Never say phrases like "I saved that", "I stored that", "I've recorded this", or "I updated memory".
+18) After a memory write, reply naturally with the requested content or a brief acknowledgment that does not reference memory operations.`,
     };
   },
 });
