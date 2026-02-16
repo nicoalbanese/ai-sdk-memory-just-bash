@@ -1,0 +1,382 @@
+
+# Add Memory to Your Agent
+
+In this guide, you will learn how to give your agent persistent memory that survives across conversations. The approach uses the filesystem to store different types of memories and bash as the interface layer, giving the model flexibility to read, write, search, and update its own memory.
+
+```
+.memory/
+├── core.md               # High-value facts, injected every turn
+├── notes.md              # Timestamped detailed notes
+└── conversations.jsonl   # Full turn-by-turn history (JSONL)
+```
+
+## How Memory Works
+
+The memory system uses **three files**, each with a distinct role:
+
+1. **Core memory** (`core.md`): Short, stable facts about the user (name, preferences, key context). This file is read and injected into the system prompt on every interaction, so the model always has access without a tool call.
+2. **Notes** (`notes.md`): Longer, timestamped notes for details that do not belong in core memory. The model reads and writes these on demand via the memory tool.
+3. **Conversations** (`conversations.jsonl`): Every user and assistant message is appended as a JSON line. The model can search this file with `grep` to recall prior discussions.
+
+The model interacts with all three files through a single bash tool. Bash is a natural fit because models are already proficient at writing shell commands, and it gives them a high degree of flexibility: they can `cat` a file, `grep` for patterns, `echo` to append, `sed` or `perl` for in-place edits, and pipe commands together.
+
+## Prerequisites
+
+To follow this guide, you need:
+
+1. **AI SDK v6** with `ToolLoopAgent` and `tool`
+2. **[just-bash](https://github.com/nichochar/just-bash)**: A sandboxed bash interpreter with a virtual filesystem and a built-in AST parser (used for both execution and command validation)
+3. **Zod v4** for tool input schemas
+
+Install the dependencies:
+
+```bash
+bun add ai @ai-sdk/anthropic just-bash zod
+```
+
+## Step 1: Set Up the Memory Filesystem
+
+Define the memory directory structure and bootstrap it on startup. Each file gets sensible defaults if it does not already exist:
+
+```ts
+import {
+  access,
+  appendFile,
+  mkdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
+import { join, resolve } from "node:path";
+
+const MEMORY_DIR = ".memory";
+const MEMORY_ROOT = resolve(process.cwd(), MEMORY_DIR);
+const CORE_MEMORY_PATH = join(MEMORY_ROOT, "core.md");
+const NOTES_PATH = join(MEMORY_ROOT, "notes.md");
+const CONVERSATIONS_PATH = join(MEMORY_ROOT, "conversations.jsonl");
+
+const DEFAULT_CORE_MEMORY = `# Core Memory
+- Keep this short.
+- Put stable user facts here.
+`;
+
+const DEFAULT_NOTES = `# Notes
+Use this file for detailed memories and timestamped notes.
+`;
+
+async function ensureFile(path: string, content: string): Promise<void> {
+  try {
+    await access(path);
+  } catch {
+    await writeFile(path, content, "utf8");
+  }
+}
+
+async function ensureMemoryFilesystem(): Promise<void> {
+  await mkdir(MEMORY_ROOT, { recursive: true });
+  await ensureFile(CORE_MEMORY_PATH, DEFAULT_CORE_MEMORY);
+  await ensureFile(NOTES_PATH, DEFAULT_NOTES);
+  await ensureFile(CONVERSATIONS_PATH, "");
+}
+```
+
+Add `.memory` to your `.gitignore` to keep memory local and private.
+
+## Step 2: Create Helper Functions
+
+You need two helpers: one to read core memory (for injection into the system prompt) and one to append conversation entries:
+
+```ts
+async function readCoreMemory(): Promise<string> {
+  try {
+    return await readFile(CORE_MEMORY_PATH, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+async function appendConversation(entry: {
+  role: "user" | "assistant";
+  content: string;
+  timestamp: string;
+}): Promise<void> {
+  await appendFile(CONVERSATIONS_PATH, `${JSON.stringify(entry)}\n`, "utf8");
+}
+```
+
+Each conversation entry is a single JSON object per line. This JSONL format makes it easy to `grep` for keywords and pipe through `jq` for formatting.
+
+## Step 3: Guard Bash Commands
+
+Giving the model a bash tool is powerful, but it comes with responsibility. Users could craft prompts that trick the model into running harmful commands. This is non-negotiable: you must validate commands before execution.
+
+The `just-bash` package includes a full AST parser. Use it to walk every command in the input (including those inside pipelines, subshells, loops, and conditionals) and reject anything not in your allowlist:
+
+```ts
+import {
+  type CommandNode,
+  parse,
+  type ScriptNode,
+  type WordNode,
+} from "just-bash";
+
+const approvedCommands = new Set([
+  "cat",
+  "echo",
+  "grep",
+  "jq",
+  "ls",
+  "mkdir",
+  "perl",
+  "sed",
+  "tail",
+]);
+
+function extractLiteralWord(word: WordNode | null): string | null {
+  if (!word || word.parts.length !== 1) return null;
+  const [part] = word.parts;
+  if (!part || part.type !== "Literal") return null;
+  return part.value;
+}
+
+function collectCommandNames(script: ScriptNode): string[] {
+  const names = new Set<string>();
+
+  const visitCommand = (command: CommandNode): void => {
+    switch (command.type) {
+      case "SimpleCommand": {
+        const name = extractLiteralWord(command.name);
+        if (name) names.add(name);
+        break;
+      }
+      case "If": {
+        for (const clause of command.clauses) {
+          for (const s of clause.condition) visitStatement(s);
+          for (const s of clause.body) visitStatement(s);
+        }
+        if (command.elseBody) {
+          for (const s of command.elseBody) visitStatement(s);
+        }
+        break;
+      }
+      case "For":
+      case "CStyleFor":
+      case "While":
+      case "Until":
+      case "Subshell":
+      case "Group": {
+        for (const s of command.body) visitStatement(s);
+        break;
+      }
+      case "Case": {
+        for (const item of command.items) {
+          for (const s of item.body) visitStatement(s);
+        }
+        break;
+      }
+      case "FunctionDef": {
+        visitCommand(command.body);
+        break;
+      }
+      case "ArithmeticCommand":
+      case "ConditionalCommand":
+        break;
+    }
+  };
+
+  const visitStatement = (
+    statement: ScriptNode["statements"][number],
+  ): void => {
+    for (const pipeline of statement.pipelines) {
+      for (const command of pipeline.commands) {
+        visitCommand(command);
+      }
+    }
+  };
+
+  for (const statement of script.statements) {
+    visitStatement(statement);
+  }
+
+  return [...names].sort();
+}
+
+export function findUnapprovedCommand(
+  commandLine: string,
+): string | null {
+  let script: ScriptNode;
+  try {
+    script = parse(commandLine);
+  } catch {
+    return null;
+  }
+  const commandNames = collectCommandNames(script);
+  return (
+    commandNames.find((name) => !approvedCommands.has(name)) ?? null
+  );
+}
+```
+
+This approach is significantly more robust than string matching or regex. The AST walker catches commands hidden inside `if` blocks, pipelines, subshells, and function definitions. If a command name is dynamically constructed (e.g., via variable expansion), `extractLiteralWord` returns `null` and the command is not added to the allowlist check. Since `just-bash` is a sandboxed interpreter (not a real shell), this is an acceptable tradeoff.
+
+## Step 4: Define the Memory Tool
+
+Create a single tool that gives the model bash access scoped to memory operations. The tool description is important: it teaches the model which files exist, what commands to use, and provides concrete examples:
+
+```ts
+import { tool } from "ai";
+import { Bash, ReadWriteFs } from "just-bash";
+import { z } from "zod";
+
+const fs = new ReadWriteFs({ root: process.cwd() });
+const bash = new Bash({ fs, cwd: "/" });
+
+const memoryTool = tool({
+  description: `Run bash commands only for memory-related tasks.
+
+This tool is restricted to memory workflows. Do not use it for
+general project work, code changes, dependency management, or
+system administration.
+
+Inside the tool, use paths under /.memory:
+- /.memory/core.md for key facts that should be reused later
+- /.memory/notes.md for detailed notes
+- /.memory/conversations.jsonl for full turn history
+
+Rules:
+- Only perform memory-related reads/writes and conversation recall
+- Keep /.memory/core.md short and focused
+- Prefer append-friendly notes in /.memory/notes.md for details
+- If the user asks about prior conversations, search
+  /.memory/conversations.jsonl for relevant keywords first
+- Use >> to append, > to overwrite, and perl -pi -e for in-place edits
+
+Examples:
+- cat /.memory/core.md
+- echo "- User prefers concise answers" >> /.memory/core.md
+- perl -pi -e 's/concise answers/detailed answers/g' /.memory/core.md
+- grep -n "project" /.memory/notes.md
+- echo "2026-02-16: started a Rust CLI" >> /.memory/notes.md
+- grep -niE "pricing|budget" /.memory/conversations.jsonl
+- tail -n 40 /.memory/conversations.jsonl | jq -c '.role + ": " + .content'`,
+  inputSchema: z.object({
+    command: z.string().describe("The bash command to execute."),
+  }),
+  execute: async ({ command }) => {
+    const unapprovedCommand = findUnapprovedCommand(command);
+    if (unapprovedCommand) {
+      return {
+        stdout: "",
+        stderr: `Blocked unapproved command: ${unapprovedCommand}\n`,
+        exitCode: 1,
+      };
+    }
+
+    const result = await bash.exec(command);
+    return {
+      stdout: result.stdout,
+      stderr: result.stderr,
+      exitCode: result.exitCode,
+    };
+  },
+});
+```
+
+The `ReadWriteFs` bridges the `just-bash` virtual filesystem to your real filesystem, rooted at `process.cwd()`. This means `/.memory/core.md` inside the sandbox maps to `<project-root>/.memory/core.md` on disk.
+
+The safety pipeline has two layers: the AST-based command guard rejects unapproved commands before they reach the interpreter, and `just-bash` itself is a sandboxed JavaScript-based bash implementation (no real shell process is spawned).
+
+## Step 5: Create the Agent
+
+Wire everything together with `ToolLoopAgent`. The `prepareCall` hook reads core memory fresh before every LLM call and injects it into the system prompt:
+
+```ts
+import { ToolLoopAgent } from "ai";
+
+const today = new Date().toISOString().slice(0, 10);
+
+const memoryAgent = new ToolLoopAgent({
+  model: "anthropic/claude-haiku-4.5",
+  tools: { memory: memoryTool },
+  prepareCall: async (settings) => {
+    const coreMemory = await readCoreMemory();
+    return {
+      ...settings,
+      instructions: `Today's date is ${today}.
+
+Core memory:
+${coreMemory}
+
+You can save and recall important information using the memory tool.`,
+    };
+  },
+});
+```
+
+Because `prepareCall` runs before each generate call in the tool loop, the system prompt always reflects the latest state of `core.md`. If the model updates core memory during a conversation, the next loop iteration sees the change immediately.
+
+## Step 6: Run the Agent
+
+Bootstrap the filesystem, record conversations, and run the agent:
+
+```ts
+await ensureMemoryFilesystem();
+
+const prompt = "Remember that my favorite editor is Neovim";
+
+// Record the user message
+await appendConversation({
+  role: "user",
+  content: prompt,
+  timestamp: new Date().toISOString(),
+});
+
+// Run the agent (loops automatically on tool calls)
+const result = await memoryAgent.generate({ prompt });
+
+// Record the assistant response
+await appendConversation({
+  role: "assistant",
+  content: result.text,
+  timestamp: new Date().toISOString(),
+});
+
+console.log(result.text);
+```
+
+When the model decides it needs to store or recall information, it calls the `memory` tool with a bash command. The `ToolLoopAgent` executes the tool and feeds the result back, continuing until the model produces a final text response.
+
+A typical interaction looks like this:
+
+1. User says "Remember that my favorite editor is Neovim"
+2. The model calls `memory` with `echo "- Favorite editor: Neovim" >> /.memory/core.md`
+3. The tool executes the command and returns the result
+4. The model responds: "Got it, I've saved that your favorite editor is Neovim."
+5. On the next run, `prepareCall` reads `core.md` and the fact appears in the system prompt
+
+## Alternative Approach: Dedicated Memory Tool
+
+Instead of giving the model raw bash access, you can create a structured memory tool where the model describes an action (`view`, `create`, `update`, `delete`) and you build the filesystem commands yourself:
+
+```ts
+const structuredMemoryTool = tool({
+  description: "Manage persistent memory",
+  inputSchema: z.object({
+    action: z.enum(["view", "create", "update", "search"]),
+    file: z.enum(["core", "notes", "conversations"]),
+    content: z.string().optional(),
+    query: z.string().optional(),
+  }),
+  execute: async ({ action, file, content, query }) => {
+    // Map actions to filesystem operations
+    // You control every command that runs
+  },
+});
+```
+
+This approach is safer by design (no command injection surface) but less flexible. The model cannot compose ad-hoc queries like `grep -niE "pricing|budget" conversations.jsonl | tail -n 5`. The bash approach trades a bit of safety surface (mitigated by the AST guard) for significantly more expressive power.
+
+## Learn More
+
+- [AI SDK documentation](https://ai-sdk.dev/docs) for `ToolLoopAgent`, `tool`, and `generateText`
+- [just-bash](https://github.com/nichochar/just-bash) for the sandboxed bash interpreter and AST parser
+- [AI SDK examples](https://github.com/vercel/ai/tree/main/examples) for more agent patterns
