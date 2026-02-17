@@ -50,6 +50,8 @@ Not all memories are equal. They differ in how you store them, how often the mod
 - **Archival Memory**: a notes folder or file where the model stores detailed knowledge. Think of it as the model's notebook, where it writes down facts, summaries, and observations for later. The model reads and writes archival memory on demand through the memory tool.
 - **Recall Memory**: the conversations themselves. By persisting full turn-by-turn history, the model can search previous interactions to surface relevant context from past discussions.
 
+These memory terms are based on [Letta's definitions](https://www.letta.com/blog/agent-memory).
+
 ## What We Will Build
 
 This recipe is a simplified demonstration of these concepts. You build one memory tool over a shared `.memory` store, then wire it into an agent with `prepareCall` so core memory is injected before each model call. You can implement the tool with structured actions or with a bash-backed interface.
