@@ -18,6 +18,7 @@
   },
   "scripts": {
     "bash": "bun run src/bash/index.ts",
-    "actions": "bun run src/structured-actions/index.ts"
+    "actions": "bun run src/structured-actions/index.ts",
+    "observational": "bun run src/observational/index.ts"
   }
 }
